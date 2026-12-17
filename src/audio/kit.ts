@@ -12,9 +12,28 @@ export interface Kit {
   dispose(): void;
 }
 
+/** A recorded Pantry sound, ready to play through a sampler. */
+export interface SampleVoice {
+  buffer: AudioBuffer;
+  /** Midi note the recording sounds at. 60 for unpitched hits. */
+  rootMidi: number;
+  /** Semitones to shift every note by. */
+  pitch: number;
+  /** Reverb send, 0..1. */
+  room: number;
+}
+
+/** Pantry sounds that replace parts of the recipe kit. */
+export interface KitSamples {
+  drums: Partial<Record<DrumKind, SampleVoice>>;
+  melody: SampleVoice | null;
+}
+
+export const NO_SAMPLES: KitSamples = { drums: {}, melody: null };
+
 const hz = (midi: number) => Tone.Frequency(midi, "midi").toFrequency();
 
-export function createKit(style: StyleId): Kit {
+export function createKit(style: StyleId, samples: KitSamples = NO_SAMPLES): Kit {
   const nodes: { dispose(): unknown }[] = [];
   const keep = <T extends { dispose(): unknown }>(n: T): T => {
     nodes.push(n);
@@ -238,6 +257,23 @@ export function createKit(style: StyleId): Kit {
     }
   }
 
+  // The user's own sounds, each through a sampler so one recording can play any note.
+  const sampler = (v: SampleVoice, out: Tone.ToneAudioNode, volume: number) => {
+    const s = keep(new Tone.Sampler({ urls: { [v.rootMidi]: v.buffer }, release: 0.08 }));
+    s.volume.value = volume;
+    s.connect(out);
+    const send = keep(new Tone.Gain(v.room * 0.6)).connect(reverb);
+    s.connect(send);
+    return s;
+  };
+  const drumSamplers: Partial<Record<DrumKind, { s: Tone.Sampler; note: number }>> = {};
+  for (const [kind, v] of Object.entries(samples.drums) as [DrumKind, SampleVoice][]) {
+    drumSamplers[kind] = { s: sampler(v, channels.drums, -2), note: v.rootMidi + v.pitch };
+  }
+  const melodySampler = samples.melody
+    ? { s: sampler(samples.melody, channels.melody, -6), shift: samples.melody.pitch }
+    : null;
+
   let lastKick = -1;
   const duck = (time: number) => {
     if (!duckOnKick) return;
@@ -248,8 +284,14 @@ export function createKit(style: StyleId): Kit {
 
   return {
     channels,
-    ready: reverb.ready,
+    ready: Promise.all([reverb.ready, Tone.loaded()]).then(() => undefined),
     drum(kind, time, velocity) {
+      const own = drumSamplers[kind];
+      if (own) {
+        own.s.triggerAttack(hz(own.note), time, velocity);
+        if (kind === "kick") duck(time);
+        return;
+      }
       switch (kind) {
         case "kick":
           // Mono synths can't take two starts at one instant.
@@ -277,7 +319,8 @@ export function createKit(style: StyleId): Kit {
       chordSynth.triggerAttackRelease(midis.map(hz), duration, time, velocity);
     },
     lead(midi, duration, time, velocity) {
-      leadSynth.triggerAttackRelease(hz(midi), duration, time, velocity);
+      if (melodySampler) melodySampler.s.triggerAttackRelease(hz(midi + melodySampler.shift), duration, time, velocity);
+      else leadSynth.triggerAttackRelease(hz(midi), duration, time, velocity);
     },
     dispose() {
       for (const n of nodes.reverse()) n.dispose();
