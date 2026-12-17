@@ -26,7 +26,9 @@ Kitchen reads the notes and hits you performed and rebuilds them as an editable 
 
 - One take of up to 8 seconds per idea; the loop is 2 or 4 bars.
 - Styles: Lofi, Trap, House, Boom bap. Switching style keeps the user's rhythm and melody.
-- Controls after a take: play/stop, tempo, layer on/off (drums, bass, chords, melody), download WAV, record again.
+- Controls after a take: play/stop, tempo, layer on/off (drums, bass, chords, melody), click the drum grid, undo, download WAV, record again.
+- Beats are kept in the browser (localStorage) and listed in the sidebar.
+- Pantry: the user can save one short sound (a cup hit, a knock, a hum) and use it as a drum lane or as the melody instrument. Kept in the browser (IndexedDB).
 - An example take lets people try it without a microphone.
 - Desk tapping with one sound is mapped onto a beat by position; distinct sounds (thud, clap, click) map to kick, snare, hat.
 
