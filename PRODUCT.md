@@ -16,11 +16,11 @@ College students who like music and have always wanted to make beats but have no
 
 ## Product Purpose
 
-Cookup turns about eight seconds of humming, singing, desk tapping or beatboxing into a looping beat. The user makes sounds, Cookup works out the drum hits, the melody, the tempo and the key, then builds chords, bass and drums around them in a chosen style. Success: someone with zero music experience gets a beat they like within a minute of opening the page, and downloads it.
+Kitchen turns about eight seconds of humming, singing, desk tapping or beatboxing into a looping beat. The user makes sounds, Kitchen works out the drum hits, the melody, the tempo and the key, then builds chords, bass and drums around them in a chosen style. Success: someone with zero music experience gets a beat they like within a minute of opening the page, and downloads it.
 
 ## Positioning
 
-Cookup reads the notes and hits you performed and rebuilds them as an editable arrangement. Generative music tools return finished audio you cannot edit. Because Cookup keeps your idea as notes, it is instant, restyles without re-recording, and runs free in the browser.
+Kitchen reads the notes and hits you performed and rebuilds them as an editable arrangement. Generative music tools return finished audio you cannot edit. Because Kitchen keeps your idea as notes, it is instant, restyles without re-recording, and runs free in the browser.
 
 ## Operating Context
 
@@ -39,7 +39,8 @@ Cookup reads the notes and hits you performed and rebuilds them as an editable a
 
 ## Brand Commitments
 
-- Name: Cookup (one word). The cooking idea is real producer slang ("cook up a beat", "in the kitchen").
+- Name: Kitchen. Producers say they are "in the kitchen" when making beats; "cook up" is the verb in copy. Recorded sounds live in the "Pantry"; styles are "Recipes".
+- Look: the user asked for Linear meets Apple meets YC polish: futuristic, easy, fun. Dark, precise workspace; one flame accent for recording.
 - No maker credits on the site; the repo link is enough.
 
 ## Evidence on Hand
