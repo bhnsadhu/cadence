@@ -10,18 +10,17 @@ The next step was building the real UI from the mockup. That is what this branch
 **If your Mac has unpushed work on kitchen**, it predates this branch. Compare before merging:
 `git fetch && git log --oneline main..origin/kitchen-ui`.
 
-## Status: not built or run yet
+## Status: builds and tests pass, not tried in a browser yet
 
-The cloud machine this was written on had no `node_modules` (installing packages needed your ok), so
-**`npm run build`, `npm test` and a browser run have not happened.** A typecheck against stub types found
-no errors in the new code, but real Tone.js and React types may still flag something. First thing to do:
+`npm ci`, `npm run typecheck`, `npm test` (31 tests) and `npm run build` all pass as of Dec 17. Nobody has opened it in
+a browser or recorded with a real mic yet, so start with:
 
 ```
 npm ci
-npm run typecheck
-npm test
 npm run dev
 ```
+
+The build warns that the JS bundle is over 500 kB (Tone.js is most of it). Harmless for now.
 
 ## What was done
 
@@ -52,7 +51,7 @@ Shortcuts: R record, Space play/stop, N new beat, E export, 1 to 4 recipes, Cmd/
 
 ## What's left
 
-1. Install, typecheck, test, run, and fix whatever turns up (see above).
+1. Run it in a browser and fix whatever turns up.
 2. Try it with a real mic: hold-R timing (`HOLD_MS` in `App.tsx`), the sound guesser thresholds in `sound.ts`
    (centroid 900 Hz and 4500 Hz, ring 0.22 s) were tuned on synthetic sounds only.
 3. Holding R while the mic permission prompt is open: the key-up can land before recording starts, so the take
