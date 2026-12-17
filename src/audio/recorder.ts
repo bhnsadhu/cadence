@@ -8,7 +8,7 @@ class Capture extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor("humbeat-capture", Capture);
+registerProcessor("cookup-capture", Capture);
 `;
 
 export interface Take {
@@ -61,7 +61,7 @@ export async function startRecording(onLevel: (level: number) => void): Promise<
     URL.revokeObjectURL(url);
   }
   const source = ctx.createMediaStreamSource(stream);
-  const node = new AudioWorkletNode(ctx, "humbeat-capture");
+  const node = new AudioWorkletNode(ctx, "cookup-capture");
   const chunks: Float32Array[] = [];
   let length = 0;
   node.port.onmessage = (ev: MessageEvent<Float32Array>) => {
