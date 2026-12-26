@@ -53,14 +53,18 @@ export class Preview {
     this.onChange(this.state);
   }
 
-  /** Makes the sound, starts to play, and then makes the file. */
+  /** Makes the sound, and starts to play. */
   async open(play: boolean): Promise<void> {
     this.onChange(this.state);
-    const { signal } = this.stopped;
     this.ctx = await wake();
     this.sound = await soundtrack(this.film.story, this.bank);
-    if (signal.aborted) return;
-    if (play) this.play();
+    if (play && !this.stopped.signal.aborted) this.play();
+  }
+
+  /** Makes the file, once the sound is there. */
+  async make(): Promise<void> {
+    const { signal } = this.stopped;
+    if (!this.sound || signal.aborted) return;
     let shown = 0;
     try {
       const file = await makeClip(this.film, this.sound, {

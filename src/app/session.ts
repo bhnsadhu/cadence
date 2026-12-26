@@ -18,12 +18,14 @@ import type { Analysis, Heard, StyleId } from "../engine/types";
 import { decode } from "../audio/bank";
 import { wake } from "../audio/context";
 import { Player } from "../audio/player";
-import { fillFor, oneNote, type Play } from "../audio/plan";
+import { fillFor, oneNote, plan, type Play } from "../audio/plan";
 import { listenForSound, MicError, type Listening, type MicProblem, type Take } from "../audio/recorder";
 import { between, pageWidth, stepAtX, stepX, type Layout } from "../score/layout";
 import { smooth } from "../score/draw";
 import { drawScore, middlePitch, ON_STAGE, rawIn, RawScene, scoreIn, spanOf } from "../score/scenes";
 import type { Box, Stage } from "../score/stage";
+import { readLink, writeLink, type Parcel } from "../share/link";
+import type { Recordings } from "../share/story";
 import type { Live } from "../sound/live";
 import { studio } from "../sound/studio";
 import { capital, guessTap } from "./names";
@@ -42,6 +44,10 @@ export type Adding = { what: "sound"; row?: SoundId } | { what: "hum" };
 export interface State {
   screen: Screen;
   beat: Beat | null;
+  /** A beat that came in a link and has not dropped yet. */
+  gift: Beat | null;
+  /** The beat is made of somebody else's sounds. */
+  guest: boolean;
   /** Whose sounds there are to play with. */
   has: ReadonlySet<SoundId>;
   playing: boolean;
@@ -64,7 +70,7 @@ export interface State {
   saved: Saved[];
 }
 
-const PROBLEMS: Record<MicProblem | "silent" | "lost" | "file" | "sound", Problem> = {
+const PROBLEMS: Record<MicProblem | "silent" | "lost" | "file" | "sound" | "link", Problem> = {
   blocked: { title: "The microphone is blocked.", help: "Allow it for this page in the address bar, then press Record again." },
   missing: { title: "No microphone found.", help: "Plug one in, or open a voice memo instead." },
   unsupported: { title: "This browser can’t record.", help: "Try Chrome, Safari or Firefox, or open a voice memo instead." },
@@ -73,18 +79,14 @@ const PROBLEMS: Record<MicProblem | "silent" | "lost" | "file" | "sound", Proble
   lost: { title: "No beat in there yet.", help: "Tap a steady rhythm or hum a few clear notes, a little louder." },
   sound: { title: "The sound didn’t start.", help: "Reload the page and try again." },
   file: { title: "That file won’t open.", help: "Voice memos, MP3, M4A and WAV files work." },
+  link: { title: "This link is broken.", help: "Ask for it again, or make a beat of your own." },
 };
 
-export interface Source {
-  take: Take;
-  heard: Heard;
-}
-
-interface Open extends Source {
-  /** Sounds that were recorded later. */
-  taps: Partial<Record<SoundId, Float32Array>>;
-  /** A later hum that took over as the voice. */
-  voice?: Source;
+/** A recording that has become a beat. */
+interface Made {
+  beat: Beat;
+  has: Set<SoundId>;
+  rec: Recordings;
 }
 
 /** They asked their system for less movement. */
@@ -103,6 +105,8 @@ const TOUCHABLE = { coarse: 21, fine: 11 };
 const CLOSE = 28;
 /** Seconds it takes to get there. */
 const GLIDE = 0.32;
+/** How much faster than it was played a recording draws itself when there is nothing to hear. */
+const FAST = 1.5;
 
 /**
  * Everything that happens between the first sound and the finished beat. The components only show
@@ -110,9 +114,14 @@ const GLIDE = 0.32;
  */
 export class Session {
   readonly player = new Player();
+  /** The link this page was opened with last. */
+  private address: { code: string; parcel: Parcel | null } = { code: "", parcel: null };
   state: State = {
     screen: "start",
     beat: null,
+    // Known before anything is drawn, so nobody sees the other start page flash by.
+    gift: this.readAddress()?.beat ?? null,
+    guest: false,
     has: new Set(),
     playing: false,
     caption: "",
@@ -136,14 +145,21 @@ export class Session {
   private past: Beat[] = [];
   private future: Beat[] = [];
   private merging: string | null = null;
-  private open: Open | null = null;
+  /** What the beat was made from. */
+  private rec: Recordings | null = null;
+  /** The beat that came in the link, being made ready while they read what it is. */
+  private parcel: { heard: Heard; making: Promise<Made> } | null = null;
+  /** The beat is just as it came in the link, so it isn't one of theirs yet. */
+  private borrowed = false;
   private mic: Listening | null = null;
   /** Goes up when the user moves on, so slow work for the previous thing is dropped. */
   private turn = 0;
+  /** Silences a recording that is being played back. */
+  private hush: (() => void) | null = null;
   private scene = new RawScene(still());
   private revealed = 0;
   private saving = 0;
-  private unsaved: { beat: Beat; open: Open } | null = null;
+  private unsaved: { beat: Beat; rec: Recordings } | null = null;
   /** The beat was playing when they started to record, so it goes on if nothing comes of it. */
   private resume = false;
   /** How far a score that is wider than the screen has been scrolled. */
@@ -172,13 +188,16 @@ export class Session {
     this.stage = stage;
     this.area = area;
     window.addEventListener("pagehide", this.flush);
+    // Going back and forward, and pasting another link into this tab. "hashchange" stays quiet when more than the hash is different.
+    window.addEventListener("popstate", this.arrive);
     void allSaved().then((saved) => this.set({ saved }));
-    if (this.state.screen === "start") this.home();
+    if (this.state.screen === "start") this.arrive();
     else this.stage.show(this.paintBeat);
   }
 
   detach() {
     window.removeEventListener("pagehide", this.flush);
+    window.removeEventListener("popstate", this.arrive);
     this.flush();
     this.stage = null;
     this.area = null;
@@ -186,20 +205,39 @@ export class Session {
 
   /** The free part of the start and recording screens. */
   readonly roomRef = (el: HTMLElement | null) => {
-    if (el) this.room = el;
+    this.watch.disconnect();
+    if (!el) return;
+    this.room = el;
+    this.watch.observe(el);
   };
+  /** A picture that stands still has to follow when the words above it change their size. */
+  private readonly watch = new ResizeObserver(() => this.redraw());
+
+  /** The user moved on. Whatever was going on for the previous thing stops. */
+  private next(): number {
+    this.hush?.();
+    this.hush = null;
+    return ++this.turn;
+  }
 
   // ---- the start screen ----
 
   home() {
-    this.turn++;
+    this.leaveLink();
+    this.begin(null);
+    void this.demo();
+  }
+
+  /** Clears the table, for a new beat or for one that came in a link. */
+  private begin(gift: Beat | null) {
+    this.next();
+    this.parcel = null;
     this.mic?.cancel();
     this.mic = null;
     this.player.stop();
     this.flush();
     this.stepBack();
-    this.set({ screen: "start", playing: false, adding: null, field: null, recorded: null, beat: null });
-    void this.demo();
+    this.set({ screen: "start", gift, beat: null, playing: false, adding: null, field: null, recorded: null, problem: null, sharing: false });
   }
 
   /** Shows what happens, without a sound: a recording draws itself, snaps to the beat and becomes one. */
@@ -211,7 +249,6 @@ export class Session {
     const span = spanOf(heard);
     const middle = middlePitch(heard.line);
     const calm = still();
-    const FAST = 1.5;
     const drawing = span.seconds / FAST;
     const SNAP = 1.3;
     let begun = -1;
@@ -259,11 +296,90 @@ export class Session {
     if (this.state.field !== field) queueMicrotask(() => this.state.field !== field && this.set({ field }));
   }
 
+  // ---- a beat that came in a link ----
+
+  private readAddress(): Parcel | null {
+    const code = location.hash.slice(1);
+    if (code !== this.address.code) this.address = { code, parcel: readLink(code) };
+    return this.address.parcel;
+  }
+
+  /** Opens the beat in the address, if there is one. */
+  private arrive = () => {
+    const code = location.hash.slice(1);
+    const parcel = this.readAddress();
+    if (!parcel) {
+      // Nobody has to come back to a broken link.
+      if (code) history.replaceState(null, "", location.pathname);
+      this.home();
+      if (code) this.set({ problem: PROBLEMS.link });
+      return;
+    }
+    this.begin(parcel.beat);
+    this.borrowed = true;
+    const { heard } = parcel;
+    const making = this.unwrap(parcel);
+    making.catch(() => {}); // They find out when they press play.
+    this.parcel = { heard, making };
+
+    // How it was played, drawn without a sound.
+    const span = spanOf(heard);
+    const middle = middlePitch(heard.line);
+    const calm = still();
+    const all = span.seconds + 0.5;
+    const scene = (this.scene = new RawScene(calm));
+    let begun = -1;
+    this.stage?.show((g, _size, now) => {
+      if (begun < 0) begun = now;
+      const t = calm ? all : Math.min(all, (now - begun) * 2 * FAST);
+      scene.draw(g, rawIn(this.box("raw"), span.start, span.seconds, middle), { hits: heard.hits, line: scene.steady(heard.line) }, span.start + t, now);
+      return t < all;
+    });
+  };
+
+  private async unwrap({ beat, heard, sketches }: Parcel): Promise<Made> {
+    const { samples, rate, voice } = await studio.ask("unpack", heard, sketches);
+    this.player.bank.forgetMine();
+    const has = new Set(Object.keys(sketches.taps) as SoundId[]);
+    if (voice) has.add("voice");
+    return { beat, has, rec: { take: { samples, rate }, heard, taps: {}, sketches } };
+  }
+
+  /** Plays it the way it was made: first the sounds, then what they turned into. */
+  async openGift() {
+    if (!this.parcel) return;
+    const { heard, making } = this.parcel;
+    const turn = this.next();
+    void wake();
+    this.set({ screen: "listening", problem: null });
+    try {
+      const { rec } = await making;
+      if (turn === this.turn) await this.replay(rec.take, heard, making, turn);
+    } catch {
+      if (turn === this.turn) this.fail("sound");
+    }
+  }
+
+  /** From here on it is their own. Going back in the browser leads to the one that came in the link. */
+  private leaveLink() {
+    this.borrowed = false;
+    if (location.hash) history.pushState(null, "", location.pathname);
+  }
+
+  /** The address of this beat. All of it is in there, so nothing has to be uploaded. */
+  async link(): Promise<string> {
+    if (this.borrowed) return `${location.origin}/${location.hash}`;
+    const { beat } = this.state;
+    const { rec } = this;
+    if (!beat || !rec) throw new Error("There is no beat to send.");
+    return `${location.origin}/#${writeLink(beat, rec, await studio.ask("sketch"))}`;
+  }
+
   // ---- recording ----
 
   async record(adding: Adding | null = null) {
     if (this.mic) return;
-    const turn = ++this.turn;
+    const turn = this.next();
     void wake();
     this.resume = this.state.playing;
     this.player.stop();
@@ -345,12 +461,12 @@ export class Session {
   cancel() {
     this.mic?.cancel();
     this.mic = null;
-    this.turn++;
+    this.next();
     this.goBack();
   }
 
   private goBack() {
-    if (!this.state.beat) return this.home();
+    if (!this.state.beat) return this.arrive();
     this.showBeat();
     if (this.resume) void this.play();
   }
@@ -385,22 +501,23 @@ export class Session {
     if (turn !== this.turn) return;
     if (adding) return this.add(adding, take, analysis);
     if (!analysis.heard) return this.fail(live && live.seconds > 1 ? "lost" : "silent");
-    await this.launch(take, analysis).catch(() => turn === this.turn && this.fail("sound"));
+    await this.launch(analysis.heard, this.make(take, analysis)).catch(() => turn === this.turn && this.fail("sound"));
   }
 
   /** Plays the recording back as it was, then turns it into a beat in front of them. */
   async example() {
-    const turn = ++this.turn;
+    const turn = this.next();
     void wake();
     this.set({ screen: "listening", problem: null, field: null, recorded: null, adding: null, caption: "A hum, a knock, a snap." });
     const example = await loadExample().catch(() => null);
     if (turn !== this.turn) return;
     if (!example) return this.fail("sound");
-    await this.replay(example.take, example.analysis, turn).catch(() => turn === this.turn && this.fail("sound"));
+    const { take, analysis, heard } = example;
+    await this.replay(take, heard, this.make(take, analysis), turn).catch(() => turn === this.turn && this.fail("sound"));
   }
 
   async openFile(file: Blob) {
-    const turn = ++this.turn;
+    const turn = this.next();
     void wake();
     this.set({ screen: "listening", problem: null, field: null, recorded: null, adding: null, caption: "One moment." });
     this.stage?.show(null);
@@ -411,17 +528,17 @@ export class Session {
       if (turn !== this.turn) return;
       if (!analysis.heard) return this.fail("lost");
       this.set({ caption: "Your recording." });
-      await this.replay(take, analysis, turn);
+      await this.replay(take, analysis.heard, this.make(take, analysis), turn);
     } catch {
       if (turn === this.turn) this.fail("file");
     }
   }
 
-  /** Draws a finished recording while it sounds. */
-  private async replay(take: Take, analysis: Analysis, turn: number) {
-    const heard = analysis.heard!;
+  /** Draws a finished recording while it sounds. Everything the beat needs is made in the meantime. */
+  private async replay(take: Take, heard: Heard, making: Promise<Made>, turn: number) {
     const span = spanOf(heard);
     const ctx = await wake();
+    if (turn !== this.turn) return;
     const buffer = new AudioBuffer({ length: take.samples.length, sampleRate: take.rate });
     buffer.copyToChannel(take.samples as Float32Array<ArrayBuffer>, 0);
     const loud = take.samples.reduce((m, v) => Math.max(m, Math.abs(v)), 0.01);
@@ -430,6 +547,10 @@ export class Session {
     source.connect(out).connect(ctx.destination);
     const begins = ctx.currentTime + 0.08;
     source.start(begins, span.start, span.seconds + 0.2);
+    this.hush = () => {
+      out.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+      source.stop(ctx.currentTime + 0.1);
+    };
     this.scene = new RawScene(still());
     const middle = middlePitch(heard.line);
     this.stage?.show((g, _size, now) => {
@@ -437,39 +558,33 @@ export class Session {
       this.scene.draw(g, rawIn(this.box("raw"), span.start, span.seconds, middle), { hits: heard.hits, line: this.scene.steady(heard.line) }, t, now);
       return true;
     });
-    // Everything the beat needs is made while the recording plays.
-    const made = this.make(take, analysis);
+    making.then(({ beat, has }) => this.player.bank.prepare(plan(beat, has))).catch(() => {}); // launch() finds out too
     await new Promise((r) => setTimeout(r, (span.seconds + 0.15) * 1000));
-    if (turn !== this.turn) {
-      out.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
-      source.stop(ctx.currentTime + 0.1);
-      return;
-    }
-    await this.launch(take, analysis, made);
+    if (turn === this.turn) await this.launch(heard, making);
   }
 
-  private async make(take: Take, analysis: Analysis): Promise<{ beat: Beat; has: Set<SoundId> }> {
-    const found = await studio.ask("open", take.samples, take.rate, analysis.heard!);
+  private async make(take: Take, analysis: Analysis): Promise<Made> {
+    const heard = analysis.heard!;
+    const found = await studio.ask("open", take.samples, take.rate, heard);
     this.player.bank.forgetMine();
     const has = new Set<SoundId>(Object.keys(found.taps) as SoundId[]);
     if (found.voice) has.add("voice");
     const names: Beat["names"] = {};
     for (const [id, bright] of Object.entries(found.taps)) names[id as SoundId] = guessTap(bright!, Object.values(names));
     if (analysis.melody.length > 0) names.voice = "hum";
-    return { beat: newBeat(analysis, [...has], suggestStyle(analysis), names), has };
+    return { beat: newBeat(analysis, [...has], suggestStyle(analysis), names), has, rec: { take, heard, taps: {} } };
   }
 
   /** The snap: the picture straightens while their own tap plays a fill, and the beat drops. */
-  private async launch(take: Take, analysis: Analysis, making = this.make(take, analysis)) {
+  private async launch(heard: Heard, making: Promise<Made>) {
     const { turn } = this;
-    const heard = analysis.heard!;
     const span = spanOf(heard);
     const middle = middlePitch(heard.line);
     this.stage?.show((g, _size, now) => {
       this.scene.draw(g, rawIn(this.box("raw"), span.start, span.seconds, middle), { hits: heard.hits, line: this.scene.steady(heard.line) }, 1e9, now);
       return true;
     });
-    const { beat, has } = await making;
+    const { beat, has, rec } = await making;
     if (turn !== this.turn) return;
     const song = songOf(beat);
     this.player.mine = has;
@@ -486,11 +601,13 @@ export class Session {
     for (const p of fill) if (p.step >= -beats * 4) this.player.cue(p, drop + p.step * stepSeconds);
     void this.player.start(drop);
 
-    this.open = { take, heard, taps: {} };
+    this.hush = null;
+    this.rec = rec;
     this.past = [];
     this.future = [];
     this.stepBack();
-    this.set({ screen: "snap", beat, has, recorded: null, caption: analysis.key ? `${song.bpm} bpm in ${keyName(song.key)}.` : `${song.bpm} bpm.` });
+    if (!rec.sketches) this.leaveLink();
+    this.set({ screen: "snap", beat, has, guest: rec.sketches !== undefined, recorded: null, caption: song.melody.length ? `${song.bpm} bpm in ${keyName(song.key)}.` : `${song.bpm} bpm.` });
     this.stage?.show((g, _size, now) => {
       const p = (ctx.currentTime - (ctx.outputLatency || 0) - from) / (drop - from);
       if (p >= 1) {
@@ -510,7 +627,7 @@ export class Session {
     // The recording snapped to the whole score. If that is too small to read, go on to the first two bars.
     if (fresh) this.gliding = { from: this.whole(), scroll: 0, begun: this.revealed };
     this.stage?.show(this.paintBeat);
-    this.set({ screen: "beat", field: beat.style, adding: null, playing: this.player.playing, recorded: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
+    this.set({ screen: "beat", gift: null, field: beat.style, adding: null, playing: this.player.playing, recorded: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
     this.keep();
   }
 
@@ -626,9 +743,10 @@ export class Session {
       this.player.bank.forgetMine();
       const has = new Set(this.state.has);
       if (sings) has.add("voice");
+      else has.delete("voice");
       this.player.mine = has;
       this.set({ has });
-      if (this.open) this.open = { ...this.open, voice: { take, heard: analysis.heard } };
+      if (this.rec) this.rec = { ...this.rec, voice: { take, heard: analysis.heard } };
       this.change(setMix(next.names.voice ? next : setName(next, "voice", "hum"), "melody", { source: sings ? "both" : "kit", on: true }));
     } else {
       const best = await studio.ask("best", take.samples, take.rate, analysis.heard);
@@ -646,7 +764,7 @@ export class Session {
       this.player.bank.forgetMine();
       const has = new Set(this.state.has).add(id);
       this.player.mine = has;
-      if (this.open) this.open = { ...this.open, taps: { ...this.open.taps, [id]: best.samples } };
+      if (this.rec) this.rec = { ...this.rec, taps: { ...this.rec.taps, [id]: best.samples } };
       this.set({ has });
       this.change(next);
       naming = id;
@@ -664,6 +782,7 @@ export class Session {
     if (!beat) return;
     const to = typeof next === "function" ? next(beat) : next;
     if (to === beat) return;
+    this.leaveLink();
     if (merge === null || merge !== this.merging) {
       this.past.push(beat);
       if (this.past.length > UNDO) this.past.shift();
@@ -752,7 +871,7 @@ export class Session {
   // ---- sharing ----
 
   share() {
-    if (!this.state.beat || !this.open) return;
+    if (!this.state.beat || !this.rec) return;
     this.pause();
     this.set({ sharing: true });
   }
@@ -766,11 +885,11 @@ export class Session {
   /** Saves this version in a moment, unless a newer one comes first. */
   private keep() {
     const { beat } = this.state;
-    const { open } = this;
-    if (!beat || !open) return;
+    const { rec } = this;
+    if (!beat || !rec || this.borrowed) return;
     if (this.unsaved && this.unsaved.beat.id !== beat.id) this.flush();
     window.clearTimeout(this.saving);
-    this.unsaved = { beat, open };
+    this.unsaved = { beat, rec };
     this.saving = window.setTimeout(this.flush, 700);
   }
 
@@ -780,7 +899,7 @@ export class Session {
     const { unsaved } = this;
     this.unsaved = null;
     if (!unsaved) return;
-    const { take, heard, taps, voice } = unsaved.open;
+    const { take, heard, taps, voice, sketches } = unsaved.rec;
     void save({
       id: unsaved.beat.id,
       touched: Date.now(),
@@ -790,28 +909,30 @@ export class Session {
       rate: take.rate,
       taps,
       ...(voice ? { voice: { take: pack(voice.take.samples), rate: voice.take.rate, heard: voice.heard } } : null),
+      ...(sketches ? { sketches } : null),
     })
       .then(allSaved)
       .then((saved) => this.set({ saved }));
   };
 
   async reopen(saved: Saved) {
-    const turn = ++this.turn;
+    const turn = this.next();
     void wake();
+    const { heard, taps, sketches } = saved;
     const take = { samples: unpack(saved.take), rate: saved.rate };
-    const found = await studio.ask("open", take.samples, take.rate, saved.heard);
-    for (const [id, tap] of Object.entries(saved.taps)) await studio.ask("setTap", id as SoundId, tap!.slice());
+    const found = sketches ? { ...sketches, ...(await studio.ask("unpack", heard, sketches)) } : await studio.ask("open", take.samples, take.rate, heard);
+    for (const [id, tap] of Object.entries(taps)) await studio.ask("setTap", id as SoundId, tap!.slice());
     const voice = saved.voice && { take: { samples: unpack(saved.voice.take), rate: saved.voice.rate }, heard: saved.voice.heard };
-    if (voice && (await studio.ask("setVoice", voice.take.samples, voice.take.rate, voice.heard))) found.voice = true;
+    const sings = voice ? await studio.ask("setVoice", voice.take.samples, voice.take.rate, voice.heard) : found.voice;
     if (turn !== this.turn) return;
     this.player.bank.forgetMine();
-    const has = new Set<SoundId>([...Object.keys(found.taps), ...Object.keys(saved.taps), ...(found.voice ? ["voice"] : [])] as SoundId[]);
+    const has = new Set<SoundId>([...Object.keys(found.taps), ...Object.keys(taps), ...(sings ? ["voice"] : [])] as SoundId[]);
     this.player.mine = has;
-    this.open = { take, heard: saved.heard, taps: saved.taps, voice };
+    this.rec = { take, heard, taps, voice, sketches };
     this.past = [];
     this.future = [];
     this.stepBack();
-    this.set({ beat: saved.beat, has, problem: null });
+    this.set({ beat: saved.beat, has, guest: sketches !== undefined, problem: null });
     this.showBeat(true);
     await this.play();
   }
@@ -822,8 +943,8 @@ export class Session {
   }
 
   /** The recording behind the current beat, for the clip. */
-  source(): Open | null {
-    return this.open;
+  source(): Recordings | null {
+    return this.rec;
   }
 }
 

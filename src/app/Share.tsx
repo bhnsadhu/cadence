@@ -22,10 +22,19 @@ function save(file: Blob, name: string) {
 const safe = (name: string) => name.replace(/[\\/:*?"<>|]+/g, "");
 const ending = (file: Blob) => (file.type.includes("webm") ? "webm" : "mp4");
 
-/** Phones have a menu that leads straight into the apps. On a computer the file is what people need. */
-function hasShareMenu(): boolean {
-  if (!matchMedia("(pointer: coarse)").matches || !navigator.canShare) return false;
-  return navigator.canShare({ files: [new File(["clip"], "clip.mp4", { type: "video/mp4" })] });
+/** Phones have a menu that leads straight into the apps. On a computer the file or the link is what people need. */
+function shareMenu(): { link: boolean; clip: boolean } {
+  if (!matchMedia("(pointer: coarse)").matches || !navigator.canShare) return { link: false, clip: false };
+  return { link: navigator.canShare({ url: location.href }), clip: navigator.canShare({ files: [new File(["clip"], "clip.mp4", { type: "video/mp4" })] }) };
+}
+
+/** Takes the promise of a text, because a browser only lets a page copy right after a tap. */
+async function copy(text: Promise<string>): Promise<void> {
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]);
+  } catch {
+    await navigator.clipboard.writeText(await text).catch(async () => void window.prompt("Copy this link:", await text));
+  }
 }
 
 /** The sheet where a beat leaves the page: as a clip to post, or as files for other music apps. */
@@ -36,10 +45,11 @@ export function Share({ s }: { s: State }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const preview = useRef<Preview | null>(null);
   const [p, setP] = useState<PreviewState | null>(null);
-  /** They pressed the button before the file was ready. */
-  const [wanted, setWanted] = useState(false);
+  /** What they pressed before the file was ready. */
+  const [wanted, setWanted] = useState<"share" | "save" | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const [menu] = useState(hasShareMenu);
+  const [menu] = useState(shareMenu);
+  const link = useRef<Promise<string>>(null);
 
   const made = `Made out of ${beat.justMine ? "nothing but " : ""}${sentence(beat.names)}`;
   const forApps = `${made}, ${song.bpm} bpm ${keyName(song.key)}`;
@@ -49,7 +59,11 @@ export function Share({ s }: { s: State }) {
     const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const one = new Preview(canvas.current!, beat, s.has, session.source()!, session.player.bank, setP);
     preview.current = one;
-    void one.open(!calm);
+    // First what they are looking at. Then both things they can take with them, so neither has to be waited for.
+    const ready = one.open(!calm);
+    void ready.then(() => one.make());
+    link.current = ready.then(() => session.link());
+    link.current.catch(() => (link.current = null));
     return () => one.close();
   }, []);
 
@@ -58,29 +72,33 @@ export function Share({ s }: { s: State }) {
     setTimeout(() => setDone((now) => (now === what ? null : now)), 2000);
   };
 
-  const download = () => {
-    if (!p?.file) return;
-    save(p.file, `${made}.${ending(p.file)}`);
-    tell("clip");
+  const take = (how: "share" | "save") => {
+    if (!p?.file) return setWanted(how);
+    setWanted(null);
+    const name = `${made}.${ending(p.file)}`;
+    if (how === "save") {
+      save(p.file, name);
+      return tell("clip");
+    }
+    preview.current?.pause();
+    // They can close the menu again, and that is fine.
+    navigator.share({ files: [new File([p.file], safe(name), { type: p.file.type })] }).catch(() => {});
   };
 
-  const take = () => {
-    if (!p?.file) return setWanted(true);
-    setWanted(false);
-    if (!menu) return download();
+  const send = async () => {
+    const url = (link.current ??= session.link());
+    if (!menu.link) return copy(url).then(() => tell("link"));
     preview.current?.pause();
-    const file = new File([p.file], safe(`${made}.${ending(p.file)}`), { type: p.file.type });
-    // They can close the menu again, and that is fine.
-    navigator.share({ files: [file] }).catch(() => {});
+    await navigator.share({ text: `${made}.`, url: await url }).catch(() => {});
   };
 
   // They asked for it, and now it is there. If the menu wants a fresh tap, the button is back to give it one.
   useEffect(() => {
-    if (wanted && p?.file) take();
+    if (wanted && p?.file) take(wanted);
   }, [wanted, p?.file]);
 
   const first = madeOf(beat.names)[0]?.name ?? "hum";
-  const making = wanted && !p?.file && !p?.failed;
+  const making = wanted !== null && !p?.file && !p?.failed;
   return (
     <dialog ref={dialog} className="share" aria-label="Share this beat" onClose={() => session.closeShare()}>
       <button type="button" className="reel" aria-label={p?.playing ? "Pause the clip" : "Play the clip"} onClick={() => preview.current?.toggle()}>
@@ -93,24 +111,30 @@ export function Share({ s }: { s: State }) {
       </button>
       <div className="ways">
         <h2>They won’t believe it was {withArticle(first)}.</h2>
-        <p>This {p ? `${Math.round(p.seconds)} second ` : ""}clip shows how you made it, with your real sounds. It fits TikTok, Reels and Shorts.</p>
+        <p>
+          The clip shows how {s.guest ? "it was made" : "you made it"} and fits TikTok, Reels and Shorts. The link opens the beat, ready to play and remix.
+        </p>
         <div className="row">
           {p?.failed ? (
             <p role="alert">This browser can’t make videos. The newest Chrome, Edge and Safari can.</p>
           ) : (
-            <button type="button" className="main dark" onClick={take}>
-              {making ? <Ring part={p?.part ?? 0} /> : <Icon name={done === "clip" ? "check" : menu ? "send" : "down"} size={26} />}
-              <span aria-live="polite">{making ? "Making it" : done === "clip" ? "Saved" : menu ? "Share the clip" : "Save the clip"}</span>
+            <button type="button" className="main dark" onClick={() => take(menu.clip ? "share" : "save")}>
+              {making ? <Ring part={p?.part ?? 0} /> : <Icon name={menu.clip ? "send" : done === "clip" ? "check" : "down"} size={26} />}
+              <span aria-live="polite">{making ? "Making it" : menu.clip ? "Share clip" : done === "clip" ? "Saved" : "Save clip"}</span>
             </button>
           )}
-          {menu && p?.file && (
-            <button type="button" className="plain" onClick={download}>
-              Save it
-            </button>
-          )}
+          <button type="button" className="main light" onClick={() => void send()}>
+            <Icon name={done === "link" ? "check" : "link"} size={26} />
+            <span aria-live="polite">{done === "link" ? "Copied" : menu.link ? "Send link" : "Copy link"}</span>
+          </button>
         </div>
         <div className="row small">
-          <span>For other music apps:</span>
+          <span>{menu.clip ? "Save as:" : "For other music apps:"}</span>
+          {menu.clip && !p?.failed && (
+            <button type="button" className="plain" onClick={() => take("save")}>
+              {done === "clip" ? "Saved" : "Video"}
+            </button>
+          )}
           <button
             type="button"
             className="plain"

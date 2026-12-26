@@ -1,11 +1,11 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { FIELD, STAGE } from "../score/palette";
 import { Stage } from "../score/stage";
 import { Icon, Mark } from "./bits";
 import { Editor } from "./Editor";
 import { session } from "./session";
 import { Share } from "./Share";
-import { Listening, Start } from "./Start";
+import { Gift, Listening, Start } from "./Start";
 import "./app.css";
 
 export default function App() {
@@ -13,7 +13,8 @@ export default function App() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const score = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  // Before the first paint, so no button can be pressed before it works.
+  useLayoutEffect(() => {
     const stage = new Stage(canvas.current!);
     session.attach(stage, score.current!);
     return () => {
@@ -32,7 +33,13 @@ export default function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.target instanceof HTMLInputElement) return;
-      const { screen } = session.state;
+      const { screen, gift } = session.state;
+      if (gift) {
+        if (e.key === "Escape" && screen === "listening") session.cancel();
+        if (e.key !== " " || screen === "snap" || (e.target as Element).closest("a, button")) return;
+        e.preventDefault();
+        return screen === "start" ? void session.openGift() : session.cancel();
+      }
       if (screen === "start" && e.key === "r") void session.record();
       if (screen !== "listening") return;
       if (e.key === " " || e.key === "r") {
@@ -54,7 +61,7 @@ export default function App() {
           <Mark />
           cadence
         </button>
-        {s.screen === "start" && (
+        {s.screen === "start" && !s.gift && (
           <a href="https://github.com/bhnsadhu/cadence" rel="noopener">
             GitHub
           </a>
@@ -79,8 +86,9 @@ export default function App() {
           </div>
         )}
       </header>
-      {s.screen === "start" && <Start s={s} />}
-      {(s.screen === "listening" || s.screen === "snap") && <Listening s={s} />}
+      {s.gift && <Gift s={s} />}
+      {!s.gift && s.screen === "start" && <Start s={s} />}
+      {!s.gift && (s.screen === "listening" || s.screen === "snap") && <Listening s={s} />}
       {s.screen === "beat" && s.beat && <Editor s={s} />}
       {s.sharing && s.beat && <Share s={s} />}
     </>

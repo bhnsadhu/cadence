@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { FIELD } from "../score/palette";
-import { Music, Ring } from "./bits";
+import { Icon, Music, Ring, useFit } from "./bits";
 import { capital, sentence } from "./names";
 import { session, type State } from "./session";
 
@@ -51,6 +51,42 @@ export function Start({ s }: { s: State }) {
           })}
         </ul>
       )}
+    </main>
+  );
+}
+
+/** A beat that came in a link: what it is made of, how it was played, and then the beat itself. */
+export function Gift({ s }: { s: State }) {
+  const { names, justMine } = s.gift!;
+  // An article, and the "and" before it, never end a line.
+  const title = `A beat made out of ${justMine ? "nothing but " : ""}${sentence(names)}.`.replace(/\b(an?|and) /g, "$1\u00a0");
+  const ref = useFit(title);
+  const waiting = s.screen === "start";
+  const snapping = s.screen === "snap";
+  // Words and buttons that are gone keep their places, so the picture stays where it is.
+  return (
+    <main className="screen gift">
+      <h1 ref={ref} className={snapping ? "big gone" : "big"}>
+        {title}
+      </h1>
+      {snapping && (
+        <p className="big now">
+          <Music>{s.caption}</Music>
+        </p>
+      )}
+      <p className={waiting ? "sub" : "sub gone"} role={s.problem ? "alert" : undefined}>
+        {s.problem ? `${s.problem.title} ${s.problem.help}` : "Turn the sound up and press play."}
+      </p>
+      <div ref={session.roomRef} className="room" />
+      <div className={snapping ? "go gone" : "go"}>
+        <button type="button" className="main" onClick={() => (waiting ? void session.openGift() : session.cancel())}>
+          <Icon name={waiting ? "play" : "stop"} size={26} />
+          {waiting ? "Play it" : "Stop"}
+        </button>
+        <button type="button" className="plain" onClick={() => session.home()}>
+          Make your own
+        </button>
+      </div>
     </main>
   );
 }

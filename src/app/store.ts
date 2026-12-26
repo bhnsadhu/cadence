@@ -1,5 +1,6 @@
 import type { Beat, SoundId } from "../engine/beat";
 import type { Heard } from "../engine/types";
+import type { Sketches } from "../sound/sketch";
 
 /** Everything needed to open a beat again exactly as it was. Kept in this browser and nowhere else. */
 export interface Saved {
@@ -15,6 +16,8 @@ export interface Saved {
   taps: Partial<Record<SoundId, Float32Array>>;
   /** A later hum that took over as the voice. */
   voice?: { take: Int16Array; rate: number; heard: Heard };
+  /** The beat came in a link. This is what its recording was made from. */
+  sketches?: Sketches;
 }
 
 const DB = "cadence";

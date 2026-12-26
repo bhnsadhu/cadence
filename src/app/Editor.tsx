@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   isExtra,
   mixOf,
@@ -18,7 +18,7 @@ import {
 import { STYLES, STYLE_ORDER } from "../engine/styles";
 import { chordName, chordOnDegree, keyName, noteName } from "../engine/theory";
 import type { Key, Mode, RowId } from "../engine/types";
-import { Choices, Icon, Music, Panel, Switch, type Spot } from "./bits";
+import { Choices, Icon, Music, Panel, Switch, useFit, type Spot } from "./bits";
 import { IDEAS, labelOf, madeOf, ROW, soundOf, withArticle } from "./names";
 import { Pad } from "./Pad";
 import { session, type State } from "./session";
@@ -89,7 +89,7 @@ export function Editor({ s }: { s: State }) {
 
   return (
     <main className="beat">
-      <Title beat={beat} size={size} onWord={(sound, el) => setOpen({ what: "word", sound, at: under(el) })} />
+      <Title beat={beat} onWord={(sound, el) => setOpen({ what: "word", sound, at: under(el) })} />
 
       <div className="labels">
         {L.rows.map((r) => {
@@ -136,21 +136,27 @@ export function Editor({ s }: { s: State }) {
         </div>
         {hasOwn && (
           <Switch on={beat.justMine} onFlip={(on) => session.change((b) => setJustMine(b, on))}>
-            Only my sounds
+            Only {s.guest ? "their" : "my"} sounds
           </Switch>
         )}
         <div className="pair last">
           <button type="button" className="plain" onClick={() => void session.record({ what: "sound" })}>
             Add a sound
           </button>
-          <button type="button" className="plain" onClick={() => void session.record()}>
-            New beat
-          </button>
+          {s.guest ? (
+            <button type="button" className="give" onClick={() => session.home()}>
+              Make your own
+            </button>
+          ) : (
+            <button type="button" className="plain" onClick={() => void session.record()}>
+              New beat
+            </button>
+          )}
         </div>
       </div>
 
       {open?.what === "word" && <WordPanel beat={beat} sound={open.sound} at={open.at} onClose={close} />}
-      {open?.what === "row" && <RowPanel beat={beat} row={open.row} has={s.has} at={open.at} onClose={close} />}
+      {open?.what === "row" && <RowPanel beat={beat} row={open.row} has={s.has} guest={s.guest} at={open.at} onClose={close} />}
       {open?.what === "chord" && <ChordPanel beat={beat} index={open.index} at={open.at} onClose={close} />}
       {open?.what === "tempo" && <TempoPanel beat={beat} at={open.at} onClose={close} />}
       {open?.what === "key" && <KeyPanel beat={beat} at={open.at} onClose={close} />}
@@ -168,19 +174,9 @@ export function Editor({ s }: { s: State }) {
   );
 }
 
-function Title({ beat, size, onWord }: { beat: Beat; size: number; onWord(sound: SoundId, el: Element): void }) {
+function Title({ beat, onWord }: { beat: Beat; onWord(sound: SoundId, el: Element): void }) {
   const words = madeOf(beat.names);
-  const ref = useRef<HTMLHeadingElement>(null);
-  const text = `${beat.justMine}${words.map((w) => w.name).join()}`;
-
-  // As big as fits in the room above the score.
-  useLayoutEffect(() => {
-    const el = ref.current!;
-    el.style.fontSize = "";
-    const style = getComputedStyle(el);
-    const room = parseFloat(style.maxHeight) + 1;
-    for (let px = parseFloat(style.fontSize); (el.scrollHeight > room || el.scrollWidth > el.clientWidth + 1) && px > 15; px -= 1) el.style.fontSize = `${px}px`;
-  }, [text, size]);
+  const ref = useFit(`${beat.justMine}${words.map((w) => w.name).join()}`);
 
   return (
     <h1 ref={ref} className="made">
@@ -240,7 +236,7 @@ function WordPanel({ beat, sound, at, onClose }: { beat: Beat; sound: SoundId; a
   );
 }
 
-function RowPanel({ beat, row, has, at, onClose }: { beat: Beat; row: RowId; has: ReadonlySet<SoundId>; at: Spot; onClose(): void }) {
+function RowPanel({ beat, row, has, guest, at, onClose }: { beat: Beat; row: RowId; has: ReadonlySet<SoundId>; guest: boolean; at: Spot; onClose(): void }) {
   const mix = mixOf(beat, row);
   const own = soundsFor(row).find((x) => has.has(x));
   const word = own ? (beat.names[own] ?? "sound") : "sound";
@@ -254,7 +250,7 @@ function RowPanel({ beat, row, has, at, onClose }: { beat: Beat; row: RowId; has
             label="Sound"
             value={beat.justMine ? "mine" : mix.source}
             options={[
-              { id: "mine", name: `Your ${word}` },
+              { id: "mine", name: `${guest ? "The" : "Your"} ${word}` },
               { id: "kit", name: ROW[row] },
               { id: "both", name: "Both" },
             ]}

@@ -22,7 +22,7 @@ export function guessTap(brightness: number, taken: Iterable<string | undefined>
   return words.find((w) => !used.has(w)) ?? words[0];
 }
 
-const NO_ARTICLE = /^(a|an|the|my|our|your|his|her|their|its|some|this|that|these|those|one|two|three|four|\d+|\S+'s)\b/i;
+const NO_ARTICLE = /^(a|an|the|my|our|your|his|her|their|its|some|this|that|these|those|one|two|three|four|\d+|\S+['’]s)\b/i;
 const PLURAL = /[^su]s$/i;
 
 /** "knock" becomes "a knock", "my keys" stays as it is. */

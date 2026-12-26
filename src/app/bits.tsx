@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 /** A short line and a dot: a hum and a tap. */
 export function Mark() {
@@ -30,9 +30,30 @@ export function Music({ children }: { children: string }) {
   );
 }
 
+/** Sets a headline as big as its style says, or as big as fits in its max-height. */
+export function useFit(text: string) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  const [size, setSize] = useState(0);
+  useEffect(() => {
+    const again = () => setSize((n) => n + 1);
+    window.addEventListener("resize", again);
+    void document.fonts.ready.then(again);
+    return () => window.removeEventListener("resize", again);
+  }, []);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    el.style.fontSize = "";
+    const style = getComputedStyle(el);
+    const room = parseFloat(style.maxHeight) + 1;
+    for (let px = parseFloat(style.fontSize); (el.scrollHeight > room || el.scrollWidth > el.clientWidth + 1) && px > 15; px -= 1) el.style.fontSize = `${px}px`;
+  }, [text, size]);
+  return ref;
+}
+
 const ICONS = {
   play: <path d="M6 4.6v14.8L19 12Z" fill="currentColor" stroke="currentColor" strokeWidth="3.6" strokeLinejoin="round" />,
   pause: <path d="M8 5.2v13.6M16 5.2v13.6" stroke="currentColor" strokeWidth="5" strokeLinecap="round" />,
+  stop: <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" />,
   undo: <path d="M8.5 4 4 8.5 8.5 13M4.5 8.5H14a5.75 5.75 0 0 1 0 11.5h-3" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />,
   redo: <path d="M15.5 4 20 8.5 15.5 13M19.5 8.5H10a5.75 5.75 0 0 0 0 11.5h3" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />,
   close: <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />,
@@ -40,6 +61,7 @@ const ICONS = {
   minus: <path d="M5 12h14" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />,
   down: <path d="M12 4v11M6.5 10 12 15.5 17.5 10M5 20h14" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />,
   send: <path d="M12 15V4M6.5 9 12 3.5 17.5 9M5 13v5.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V13" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />,
+  link: <path d="M10 14.2a4.6 4.6 0 0 0 6.9.5l2.6-2.6a4.6 4.6 0 0 0-6.5-6.5l-1.3 1.3M14 9.8a4.6 4.6 0 0 0-6.9-.5l-2.6 2.6a4.6 4.6 0 0 0 6.5 6.5l1.3-1.3" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />,
   check: <path d="m5 12.5 4.8 4.8L19.5 7.5" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />,
 };
 

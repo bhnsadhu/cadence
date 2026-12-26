@@ -3,7 +3,7 @@ import { analyze } from "./analyze";
 import { arrange, fitTempo } from "./arrange";
 import { mulberry32 } from "./dsp";
 import { EXAMPLE } from "./example";
-import recording from "./fixtures/example.wav?inline";
+import { recording } from "./fixtures/recording";
 import { STYLES, STYLE_ORDER } from "./styles";
 import { detectKey, scalePitchClasses, snapToKey } from "./theory";
 import type { DrumKind } from "./types";
@@ -221,11 +221,8 @@ describe("analyze: how people really hum", () => {
 });
 
 describe("analyze: a real recording", () => {
-  // Someone humming on an old iPod, with a knock on wood and finger snaps.
-  const file = atob(recording.slice(recording.indexOf(",") + 1));
-  const data = new DataView(Uint8Array.from(file, (c) => c.charCodeAt(0)).buffer, file.indexOf("data") + 8);
-  const samples = Float32Array.from({ length: data.byteLength >> 1 }, (_, i) => data.getInt16(i * 2, true) / 32768);
-  const a = analyze(samples, 22050);
+  const { samples, rate } = recording();
+  const a = analyze(samples, rate);
 
   it("finds the tempo and every knock and snap", () => {
     expect(a.bpm).toBe(81);
@@ -237,8 +234,8 @@ describe("analyze: a real recording", () => {
   });
 
   it("hears the same thing through a headset microphone", () => {
-    const thin = Float32Array.from({ length: Math.floor((samples.length * 16000) / 22050) }, (_, i) => {
-      const at = (i * 22050) / 16000;
+    const thin = Float32Array.from({ length: Math.floor((samples.length * 16000) / rate) }, (_, i) => {
+      const at = (i * rate) / 16000;
       const k = Math.floor(at);
       return samples[k] * (1 - (at - k)) + (samples[k + 1] ?? 0) * (at - k);
     });

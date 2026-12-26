@@ -4,6 +4,7 @@ import { madeOf, withArticle } from "../app/names";
 import { fillFor, plan, swung, type Mine, type Play } from "../audio/plan";
 import type { Take } from "../audio/recorder";
 import { spanOf } from "../score/scenes";
+import type { Sketches } from "../sound/sketch";
 
 /** What the user recorded for a beat. */
 export interface Recordings {
@@ -13,6 +14,14 @@ export interface Recordings {
   taps: Partial<Record<SoundId, Float32Array>>;
   /** A later hum that took over as the voice. */
   voice?: { take: Take; heard: Heard };
+  /** The beat came in a link. This is what its recording was made from. */
+  sketches?: Sketches;
+}
+
+/** Which sound a hit in the recording is. */
+export function soundAt(rec: Recordings, hit: number): SoundId {
+  const { kind } = rec.heard.hits[hit];
+  return rec.sketches?.sounds[hit] ?? (kind === "openhat" ? "hat" : kind);
 }
 
 /** One thing the beat is made out of, as it is written in the clip. */
@@ -65,7 +74,8 @@ export function tellStory(beat: Beat, has: Mine, rec: Recordings): Story {
 
   // First the recording. A hum that was made again later replaces it, and then each tap is shown by itself.
   const main = rec.voice ?? rec;
-  const alone = (["kick", "snare", "hat", ...Object.keys(rec.taps).filter(isExtra)] as SoundId[]).filter((s) => has.has(s) && (rec.voice || rec.taps[s]));
+  const extras = Object.keys({ ...rec.sketches?.taps, ...rec.taps }).filter(isExtra);
+  const alone = (["kick", "snare", "hat", ...extras] as SoundId[]).filter((s) => has.has(s) && (rec.voice || rec.taps[s]));
   const hits: Heard["hits"] = [];
   const popped: SoundId[] = [];
   let at = LEAD;
@@ -85,11 +95,11 @@ export function tellStory(beat: Beat, has: Mine, rec: Recordings): Story {
   cues.push({ at, take: main.take, from: span.start, seconds: span.seconds + 0.12 });
   const first = hits.length;
   if (!rec.voice) {
-    for (const h of main.heard.hits) {
+    main.heard.hits.forEach((h, i) => {
       hits.push({ ...h, time: h.time + shift, end: h.end + shift });
-      const sound = h.kind === "openhat" ? "hat" : h.kind;
+      const sound = soundAt(rec, i);
       if (!rec.taps[sound]) heardAs(sound, h.time + shift);
-    }
+    });
   }
   const notes = main.heard.notes.map((n) => ({ ...n, start: n.start + shift, end: n.end + shift }));
   for (const n of notes) heardAs("voice", n.start);

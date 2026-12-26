@@ -6,6 +6,7 @@ import { dress, type Wear } from "./dress";
 import { playNotes, type Part } from "./instruments";
 import { toRate } from "./resample";
 import { dust, room } from "./room";
+import { perform, playTap, sketchTap, sketchVoice, type Sketches, type TapSketch, type VoiceSketch } from "./sketch";
 import { pluck, pluckTune } from "./string";
 import { RATE, type Sound } from "./synth";
 import { listen, shine, sing, singLow, type Singer, type SungNote } from "./voice";
@@ -21,6 +22,23 @@ export interface Found {
 /** What the user made the beat out of. Everything of theirs is played from here. */
 let singer: Singer | null = null;
 const taps = new Map<SoundId, Float32Array>();
+/** Sketches of these sounds, drawn once. A beat that came in a link keeps the ones it came with, so passing it on doesn't wear it out. */
+const tapSketches = new WeakMap<Float32Array, TapSketch>();
+const voiceSketches = new WeakMap<Singer, VoiceSketch>();
+function once<K extends object, V>(kept: WeakMap<K, V>, key: K, make: (key: K) => V): V {
+  const v = kept.get(key) ?? make(key);
+  kept.set(key, v);
+  return v;
+}
+
+/** Nothing tapped: the start of a hummed note can still set a drum ringing. */
+function breathe(take: Float32Array, heard: Heard) {
+  const first = heard.notes.find((n) => n.end - n.start > 0.12);
+  if (!singer || !first) return;
+  const at = Math.round(first.start * RATE);
+  taps.set("voice", take.slice(at, at + Math.round(0.12 * RATE)).map((v, i) => v * Math.min(1, i / 60) * Math.exp(-i / (0.03 * RATE))));
+}
+
 /** Without a hum, the lowest tap there is plays the notes, on strings. */
 const anyTap = () => taps.get("kick") ?? taps.get("snare") ?? taps.get("hat") ?? new Float32Array(64);
 
@@ -35,14 +53,24 @@ export const JOBS = {
     taps.clear();
     const cut = cutSounds(take, heard);
     for (const kind of ["kick", "snare", "hat"] as const) if (cut[kind]) taps.set(kind, cut[kind].samples);
-    const found: Found = { taps: Object.fromEntries(Object.entries(cut).flatMap(([k, x]) => (x ? [[k, x.brightness]] : []))), voice: singer !== null };
-    // Nothing tapped: the start of a hummed note can still set a drum ringing.
-    const first = heard.notes.find((n) => n.end - n.start > 0.12);
-    if (singer && first) {
-      const at = Math.round(first.start * RATE);
-      taps.set("voice", take.slice(at, at + Math.round(0.12 * RATE)).map((v, i) => v * Math.min(1, i / 60) * Math.exp(-i / (0.03 * RATE))));
+    breathe(take, heard);
+    return { taps: Object.fromEntries(Object.entries(cut).flatMap(([k, x]) => (x ? [[k, x.brightness]] : []))), voice: singer !== null };
+  },
+
+  /** Does the same for a beat that came in a link: performs the recording from its sketches first. */
+  unpack(heard: Heard, from: Sketches): { samples: Float32Array; rate: number; voice: boolean } {
+    taps.clear();
+    for (const [id, s] of Object.entries(from.taps)) {
+      const x = playTap(s!);
+      tapSketches.set(x, s!);
+      taps.set(id as SoundId, x);
     }
-    return found;
+    const take = perform(heard, from, taps);
+    singer = from.voice && listen(take, heard);
+    if (singer && from.voice) voiceSketches.set(singer, from.voice);
+    breathe(take, heard);
+    // A copy, because what is handed out is gone from here.
+    return { samples: take.slice(), rate: RATE, voice: singer !== null };
   },
 
   close() {
@@ -108,6 +136,12 @@ export const JOBS = {
   low(midi: number, seconds: number): Sound {
     const mono = singer ? singLow(singer, midi, seconds) : pluck(anyTap(), midi, seconds + 0.08, 0.35);
     return { left: mono, right: mono };
+  },
+
+  /** All the sounds the beat is made out of, small enough to send. */
+  sketch(): Pick<Sketches, "taps" | "voice"> {
+    const own = [...taps].filter(([id]) => id !== "voice").map(([id, x]) => [id, once(tapSketches, x, sketchTap)] as const);
+    return { taps: Object.fromEntries(own), voice: singer && once(voiceSketches, singer, sketchVoice) };
   },
 
   room: (seconds: number, bright: number): Sound => room(seconds, bright),

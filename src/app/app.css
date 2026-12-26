@@ -171,6 +171,7 @@ a {
   background: #fff;
   color: #000;
   font-weight: 600;
+  white-space: nowrap;
   transition: scale 0.15s cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
 .give:hover {
@@ -254,6 +255,9 @@ a {
   background: #000;
   color: #fff;
 }
+.light {
+  background: #ededed;
+}
 .red {
   width: 22px;
   height: 22px;
@@ -308,6 +312,40 @@ a {
 }
 .colored .tiles button {
   box-shadow: inset 0 0 0 2px #000;
+}
+
+/* A beat that came in a link. The words can be long, so the picture gets the room they leave. */
+.gift {
+  display: flex;
+  flex-direction: column;
+  padding: 88px var(--edge) 36px;
+}
+.gift .big,
+.gift .sub,
+.gift .go {
+  position: static;
+}
+.gift .big {
+  max-height: 34vh;
+  font-size: min(6.6vw, 12.5vh, 104px);
+  text-wrap: balance;
+}
+.gift .sub {
+  margin-top: 22px;
+}
+.gift .room {
+  position: static;
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 30px 28px;
+}
+.gift .now {
+  position: absolute;
+  max-height: none;
+  font-size: min(7.35vw, 15vh, 112px);
+}
+.gone {
+  visibility: hidden;
 }
 
 /* The beat */
@@ -753,16 +791,17 @@ input[type="range"]::-moz-range-thumb {
   margin-top: 22px;
   font-size: 21px;
   letter-spacing: -0.01em;
+  text-wrap: pretty;
 }
 .row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 14px 30px;
+  gap: 12px;
   margin-top: 40px;
 }
 .row.small {
-  margin-top: 64px;
+  margin-top: 56px;
   gap: 8px 24px;
   font-size: 19px;
   letter-spacing: -0.015em;
@@ -844,7 +883,38 @@ input[type="range"]::-moz-range-thumb {
     gap: 9px;
   }
 }
-@media (max-width: 999px) {
+/* A beat that came in a link has a pill more to fit in. */
+@media (min-width: 1180px) and (max-width: 1329px) {
+  .dock:has(.give) {
+    gap: 14px;
+    font-size: 17px;
+  }
+  .dock:has(.give) .plain {
+    font-size: 17px;
+  }
+  .dock:has(.give) .choices button {
+    padding: 10px 12px;
+  }
+  .dock:has(.give) .pair {
+    gap: 16px;
+  }
+}
+@media (min-width: 1024px) and (max-width: 1109px) {
+  .dock:has(.give) {
+    gap: 8px;
+  }
+  .dock:has(.give) .choices button {
+    padding: 10px 8px;
+  }
+  .dock:has(.give) .pair {
+    gap: 12px;
+  }
+  .dock .give {
+    margin-left: 4px;
+    padding: 0 18px;
+  }
+}
+@media (max-width: 1023px) {
   :root {
     --to: 166px;
     --labels: 104px;
@@ -887,7 +957,8 @@ input[type="range"]::-moz-range-thumb {
     line-height: 0.98;
   }
   /* One line, clear of the score that is about to land. */
-  .snap .big {
+  .snap .big,
+  .gift .now {
     font-size: min(10vw, 9.4dvh);
   }
   .sub {
@@ -928,6 +999,19 @@ input[type="range"]::-moz-range-thumb {
   }
   .note {
     display: none;
+  }
+  .gift .big:not(.now) {
+    max-height: 41dvh;
+    font-size: min(14.6vw, 9.4dvh);
+  }
+  .gift .now {
+    top: calc(72px + env(safe-area-inset-top));
+  }
+  .gift .sub {
+    margin-top: 16px;
+  }
+  .gift .room {
+    margin: 22px 10px 18px;
   }
 
   .made {
@@ -982,7 +1066,24 @@ input[type="range"]::-moz-range-thumb {
     padding: 10px 7px;
   }
 }
-@media (max-width: 340px) {
+@media (max-width: 359px) {
+  .mark {
+    gap: 7px;
+    font-size: 18px;
+  }
+  .tools button:not(.give) {
+    width: 38px;
+  }
+  .tools .give {
+    padding: 0 13px;
+  }
+  .play {
+    width: 60px;
+    height: 60px;
+  }
+  .dock .choices button {
+    padding: 10px 6px;
+  }
   .dock,
   .dock .plain {
     font-size: 14px;
@@ -990,6 +1091,15 @@ input[type="range"]::-moz-range-thumb {
   .dock,
   .dock .pair {
     column-gap: 9px;
+  }
+  .switch {
+    gap: 6px;
+  }
+  .switch i {
+    width: 40px;
+  }
+  .switch[aria-checked="true"] i::after {
+    translate: 11px 0;
   }
 }
 
@@ -1014,18 +1124,45 @@ input[type="range"]::-moz-range-thumb {
   }
   .room,
   .screen:has(.tiles) .room {
-    top: 176px;
+    top: calc(122px + min(7.35vw, 15vh));
     bottom: 100px;
   }
   .go {
     bottom: 14px;
   }
-  .tiles {
+  .tiles,
+  .gift .sub {
     display: none;
   }
-  .main {
+  .main,
+  .go .main {
+    width: auto;
     height: 56px;
     font-size: 20px;
+  }
+  .gift {
+    padding: 62px var(--edge) 14px;
+  }
+  .gift .big:not(.now) {
+    max-height: 27vh;
+  }
+  /* On the line where the title of the beat is about to be, because the picture needs the rest. */
+  .listening .big,
+  .snap .big,
+  .gift .now {
+    position: absolute;
+    left: calc(var(--edge) + 146px);
+    top: 12px;
+    font-size: 21px;
+    line-height: 44px;
+    letter-spacing: -0.02em;
+  }
+  .listening .room,
+  .snap .room {
+    top: 72px;
+  }
+  .gift .room {
+    margin: 12px 28px;
   }
   .made {
     left: calc(var(--edge) + 146px);
@@ -1051,6 +1188,7 @@ input[type="range"]::-moz-range-thumb {
     scrollbar-width: none;
   }
   .dock > *,
+  .dock .choices,
   .dock .last {
     flex: none;
     width: auto;
@@ -1059,6 +1197,13 @@ input[type="range"]::-moz-range-thumb {
   .play {
     width: 54px;
     height: 54px;
+  }
+  /* Not all of it fits, so what a visitor should see comes first. */
+  .dock:has(.give) .play {
+    order: -2;
+  }
+  .dock:has(.give) .last {
+    order: -1;
   }
 }
 
@@ -1086,34 +1231,22 @@ input[type="range"]::-moz-range-thumb {
   bottom: calc(20px + env(safe-area-inset-bottom));
 }
 
-/* The clip above, everything else below */
-@media (max-width: 759px), (max-aspect-ratio: 1 / 1) {
-  .share[open] {
-    grid-template-columns: minmax(0, 1fr);
-    align-content: start;
-    gap: 22px;
-    padding: calc(18px + env(safe-area-inset-top)) var(--edge) calc(18px + env(safe-area-inset-bottom));
-    overflow-y: auto;
-  }
-  .reel {
-    height: clamp(230px, calc(100dvh - 372px), 150vw);
-    justify-self: start;
-    border-radius: 26px;
-  }
-  .again {
-    width: 76px;
-    height: 76px;
-  }
-  .ways h2 {
-    font-size: clamp(33px, 9.2vw, 60px);
-  }
+/* The sheet on smaller screens */
+@media (max-width: 899px), (max-height: 480px), (max-aspect-ratio: 1 / 1) {
   .ways > p {
     margin-top: 12px;
     font-size: 18px;
     line-height: 1.34;
   }
   .row {
+    gap: 10px;
     margin-top: 20px;
+  }
+  .row .main {
+    gap: 10px;
+    height: 58px;
+    padding: 0 21px 0 16px;
+    font-size: 18px;
   }
   .row.small {
     margin-top: 14px;
@@ -1123,9 +1256,80 @@ input[type="range"]::-moz-range-thumb {
   .row.small .plain {
     font-size: 16px;
   }
+}
+
+/* The clip above, everything else below */
+@media (max-width: 519px), (max-aspect-ratio: 1 / 1) {
+  .share[open] {
+    --head: clamp(33px, 9.2vw, 60px);
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 22px;
+    padding: calc(18px + env(safe-area-inset-top)) var(--edge) calc(18px + env(safe-area-inset-bottom));
+    overflow-y: auto;
+  }
+  .reel {
+    height: clamp(200px, calc(100dvh - 298px - 2.06 * var(--head)), 150vw);
+    justify-self: start;
+    border-radius: 26px;
+  }
+  .again {
+    width: 76px;
+    height: 76px;
+  }
+  .ways h2 {
+    font-size: var(--head);
+  }
   .shut {
     right: 12px;
     top: calc(10px + env(safe-area-inset-top));
+  }
+}
+@media (max-width: 359px) {
+  .row .main {
+    flex: 1;
+    justify-content: center;
+    gap: 7px;
+    padding: 0 8px;
+    font-size: 17px;
+  }
+  .row .main svg {
+    width: 22px;
+  }
+}
+/* Phones held sideways */
+@media (max-height: 480px) and (min-width: 520px) {
+  .share[open] {
+    gap: 36px;
+    padding-block: 16px;
+  }
+  .reel {
+    height: calc(100dvh - 32px);
+    border-radius: 20px;
+  }
+  .again {
+    width: 64px;
+    height: 64px;
+  }
+  .ways h2 {
+    max-width: none;
+    font-size: 30px;
+  }
+  .ways > p {
+    margin-top: 8px;
+    font-size: 16px;
+  }
+  .row {
+    margin-top: 16px;
+  }
+  .row .main {
+    gap: 9px;
+    height: 50px;
+    padding: 0 18px 0 13px;
+    font-size: 17px;
+  }
+  .row.small {
+    margin-top: 8px;
   }
 }
 
