@@ -91,14 +91,14 @@ export default function App() {
     const blob = await renderWav(song, bpm, mutes);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `kitchen-${song.style}-${bpm}bpm.wav`;
+    a.download = `cadence-${song.style}-${bpm}bpm.wav`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
 
   return (
     <main style={{ fontFamily: "system-ui", padding: 24, maxWidth: 900 }}>
-      <h1>kitchen (test harness)</h1>
+      <h1>cadence (test harness)</h1>
       <p>
         <button onClick={recording ? finish : record}>{recording ? "Stop" : "Record"}</button>{" "}
         <button onClick={() => useAnalysis(EXAMPLE, style)}>Use example</button>{" "}

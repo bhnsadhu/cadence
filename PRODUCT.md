@@ -16,11 +16,11 @@ College students who like music and have always wanted to make beats but have no
 
 ## Product Purpose
 
-Kitchen turns about eight seconds of humming, singing, desk tapping or beatboxing into a looping beat. The user makes sounds, Kitchen works out the drum hits, the melody, the tempo and the key, then builds chords, bass and drums around them in a chosen style. Success: someone with zero music experience gets a beat they like within a minute of opening the page, and downloads it.
+Cadence turns about eight seconds of humming, singing, desk tapping or beatboxing into a looping beat. The user makes sounds, Cadence works out the drum hits, the melody, the tempo and the key, then builds chords, bass and drums around them in a chosen style. Success: someone with zero music experience gets a beat they like within a minute of opening the page, and downloads it.
 
 ## Positioning
 
-Kitchen reads the notes and hits you performed and rebuilds them as an editable arrangement. Generative music tools return finished audio you cannot edit. Because Kitchen keeps your idea as notes, it is instant, restyles without re-recording, and runs free in the browser.
+Cadence reads the notes and hits you performed and rebuilds them as an editable arrangement. Generative music tools return finished audio you cannot edit. Because Cadence keeps your idea as notes, it is instant, restyles without re-recording, and runs free in the browser.
 
 ## Operating Context
 
@@ -39,7 +39,7 @@ Kitchen reads the notes and hits you performed and rebuilds them as an editable 
 
 ## Brand Commitments
 
-- Name: Kitchen. Producers say they are "in the kitchen" when making beats; "cook up" is the verb in copy. Recorded sounds live in the "Pantry"; styles are "Recipes".
+- Name: Cadence. In music, a cadence is the turn that makes a phrase feel finished; in everyday use it means rhythm and flow. Recorded sounds live in "Your sounds"; styles are called styles.
 - Look: the user asked for Linear meets Apple meets YC polish: futuristic, easy, fun. Dark, precise workspace; one flame accent for recording.
 - No maker credits on the site; the repo link is enough.
 
