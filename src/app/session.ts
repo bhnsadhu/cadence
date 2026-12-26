@@ -140,7 +140,7 @@ export class Session {
   private mic: Listening | null = null;
   /** Goes up when the user moves on, so slow work for the previous thing is dropped. */
   private turn = 0;
-  private scene = new RawScene();
+  private scene = new RawScene(still());
   private revealed = 0;
   private saving = 0;
   private unsaved: { beat: Beat; open: Open } | null = null;
@@ -216,7 +216,7 @@ export class Session {
     const SNAP = 1.3;
     let begun = -1;
     let round = 0;
-    const scene = new RawScene();
+    const scene = new RawScene(calm);
     this.stage.show((g, _size, now) => {
       if (turn !== this.turn) return false;
       // Nothing to see on a screen that is all words and buttons.
@@ -280,7 +280,7 @@ export class Session {
     });
     let live: Live | null = null;
     let since = Infinity;
-    this.scene = new RawScene();
+    this.scene = new RawScene(still());
     this.stage?.show((g, _size, now) => {
       const box = this.box("raw");
       if (!live) {
@@ -430,7 +430,7 @@ export class Session {
     source.connect(out).connect(ctx.destination);
     const begins = ctx.currentTime + 0.08;
     source.start(begins, span.start, span.seconds + 0.2);
-    this.scene = new RawScene();
+    this.scene = new RawScene(still());
     const middle = middlePitch(heard.line);
     this.stage?.show((g, _size, now) => {
       const t = span.start + Math.max(0, ctx.currentTime - begins);
@@ -537,7 +537,7 @@ export class Session {
     } else this.gliding = null;
     g.save();
     g.translate(-scroll, 0);
-    drawScore(g, L, beat, { now: position, revealed: since < 1.2 ? since : undefined, hasOwn: has.size > 0 });
+    drawScore(g, L, beat, { now: position, revealed: since < 1.2 && !still() ? since : undefined, hasOwn: has.size > 0 });
     this.overlay?.(g, L);
     g.restore();
     return this.player.playing || since < 1.2 || this.gliding !== null || this.turned !== this.page;

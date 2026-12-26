@@ -69,6 +69,9 @@ export class RawScene {
   private last = 0;
   private smoothed: { from: Heard["line"]; line: Heard["line"] } | null = null;
 
+  /** A calm scene cuts from one picture to the next, and nothing flies. */
+  constructor(private readonly calm = false) {}
+
   /** Draws the recording as it is `t` seconds in. */
   draw(g: Pen, target: RawView, heard: Pick<Heard, "hits" | "line"> | { hits: { time: number; velocity: number }[]; line: Heard["line"] }, t: number, now: number, color = YOURS) {
     const view = this.glide(target, now);
@@ -77,6 +80,7 @@ export class RawScene {
   }
 
   snap(g: Pen, target: RawView, L: Layout, heard: Heard, song: Song, p: number, now: number, look = ON_STAGE) {
+    if (this.calm) p = p < 0.5 ? 0 : 1;
     drawSnap(g, this.glide(target, now), L, { ...heard, line: this.steady(heard.line) }, song, p, look);
   }
 
@@ -86,7 +90,7 @@ export class RawScene {
   }
 
   private glide(target: RawView, now: number): RawView {
-    const k = this.view ? 1 - Math.exp(-(now - this.last) / 0.13) : 1;
+    const k = this.view && !this.calm ? 1 - Math.exp(-(now - this.last) / 0.13) : 1;
     this.last = now;
     const from = this.view ?? target;
     this.view = {
