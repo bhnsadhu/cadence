@@ -1,6 +1,6 @@
 import { chooseChords, type Slot } from "./harmony";
 import { STYLES, type StyleDef } from "./styles";
-import { chordName, chordOnDegree, midiInOctave, voiceChord } from "./theory";
+import { chordName, chordOnDegree, isDiminished, midiInOctave, voiceChord } from "./theory";
 import type { Analysis, Choice, Chord, DrumHit, DrumKind, Key, KitKind, Note, Song, StyleId } from "./types";
 import { STEPS_PER_BAR } from "./types";
 
@@ -106,11 +106,19 @@ export function findHarmony(melody: Note[], bars: number, key: Key, style: Style
   return slots.map((slot, i) => ({ ...slot, degree: degrees[i] }));
 }
 
+/**
+ * The step of the scale a chord is really built on. Going from minor to major can leave a sour one
+ * behind. Unless the user picked it, the chord a third below plays in its place, which has the same
+ * three notes in it as soon as it has a seventh.
+ */
+export const degreeOf = (c: Choice, key: Key): number => (!c.yours && isDiminished(key, c.degree) ? (c.degree + 5) % 7 : c.degree);
+
 /** Turns a row of chord choices into what the keys play. */
 export function playChords(choices: Choice[], key: Key, style: StyleDef): Chord[] {
   let last: number[] | null = null;
   return choices.flatMap((c) => {
-    const pcs = chordOnDegree(key, c.degree, style.chordSize);
+    const degree = degreeOf(c, key);
+    const pcs = chordOnDegree(key, degree, style.chordSize);
     // The bass plays the root, so rich chords leave it out and stay clear.
     const midis = voiceChord(style.chordSize > 3 ? pcs.slice(1) : pcs, last, style.keysAt);
     last = midis;
@@ -122,7 +130,7 @@ export function playChords(choices: Choice[], key: Key, style: StyleDef): Chord[
       midis,
       name: chordName(pcs, key),
       root: pcs[0],
-      degree: c.degree,
+      degree,
       ...(c.yours ? { yours: true } : null),
     }));
   });
@@ -137,11 +145,12 @@ export function buildBass(harmony: Choice[], drums: DrumHit[], bars: number, key
   harmony.forEach((chord, i) => {
     const start = chord.step;
     const end = harmony[i + 1]?.step ?? total;
-    const root = rootOf(chord.degree);
-    const [low, , high] = chordOnDegree(key, chord.degree, 3);
+    const degree = degreeOf(chord, key);
+    const root = rootOf(degree);
+    const [low, , high] = chordOnDegree(key, degree, 3);
     const fifth = root + ((high - low + 12) % 12);
-    const next = harmony[(i + 1) % harmony.length];
-    const target = rootOf(next.degree);
+    const next = degreeOf(harmony[(i + 1) % harmony.length], key);
+    const target = rootOf(next);
     const add = (step: number, length: number, midi: number, velocity: number) => {
       if (step < end) out.push({ step, length: Math.min(length, end - step), midi, velocity });
     };
@@ -155,7 +164,7 @@ export function buildBass(harmony: Choice[], drums: DrumHit[], bars: number, key
     const minimum = style.id === "trap" ? 2 : 3;
     const hits = [start];
     for (const k of kicks) if (k > start && k < end && k - hits.at(-1)! >= minimum) hits.push(k);
-    const walks = style.id !== "trap" && next.degree !== chord.degree && end - hits.at(-1)! >= 4;
+    const walks = style.id !== "trap" && next !== degree && end - hits.at(-1)! >= 4;
     const approach = walks ? end - (style.id === "lofi" ? 2 : 1) : null;
     hits.forEach((s, k) => {
       const length = (hits[k + 1] ?? approach ?? end) - s;

@@ -1,6 +1,6 @@
-import type { Analysis } from "./types";
+import type { Analysis } from "../types";
 
-/** A hummed hook with table taps, for trying the app without a microphone. */
+/** A tune with taps, written by hand, so every step of it is known. */
 export const EXAMPLE: Analysis = {
   bpm: 86,
   bars: 2,

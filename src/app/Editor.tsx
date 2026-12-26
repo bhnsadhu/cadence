@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   isExtra,
+  isFull,
   mixOf,
   removeSound,
   setChord,
@@ -16,6 +17,7 @@ import {
   type Source,
 } from "../engine/beat";
 import { STYLES, STYLE_ORDER } from "../engine/styles";
+import { degreeOf } from "../engine/arrange";
 import { chordName, chordOnDegree, keyName, noteName } from "../engine/theory";
 import type { Key, Mode, RowId } from "../engine/types";
 import { Choices, Icon, Music, Panel, Switch, useFit, type Spot } from "./bits";
@@ -86,6 +88,7 @@ export function Editor({ s }: { s: State }) {
   };
   const close = () => setOpen(null);
   const hasOwn = s.has.size > 0;
+  const full = isFull(beat);
 
   return (
     <main className="beat">
@@ -140,8 +143,8 @@ export function Editor({ s }: { s: State }) {
           </Switch>
         )}
         <div className="pair last">
-          <button type="button" className="plain" onClick={() => void session.record({ what: "sound" })}>
-            Add a sound
+          <button type="button" className="plain" disabled={full} title={full ? "Take a sound out first" : undefined} onClick={() => void session.record({ what: "sound" })}>
+            {full ? "No more room" : "Add a sound"}
           </button>
           {s.guest ? (
             <button type="button" className="give" onClick={() => session.home()}>
@@ -306,6 +309,7 @@ function ChordPanel({ beat, index, at, onClose }: { beat: Beat; index: number; a
   const song = songOf(beat);
   const now = song.harmony[index];
   if (!now) return null;
+  const current = degreeOf(now, song.key);
   const size = STYLES[beat.style].chordSize;
   return (
     <Panel at={at} label="Pick a chord" onClose={onClose} wide>
@@ -315,10 +319,10 @@ function ChordPanel({ beat, index, at, onClose }: { beat: Beat; index: number; a
             key={degree}
             type="button"
             role="radio"
-            aria-checked={degree === now.degree}
-            data-first={degree === now.degree || undefined}
+            aria-checked={degree === current}
+            data-first={degree === current || undefined}
             onClick={() => {
-              session.change((b) => setChord(b, index, degree));
+              if (degree !== current) session.change((b) => setChord(b, index, degree));
               session.preview((p) => p.row === "chords" && p.step === now.step);
             }}
           >

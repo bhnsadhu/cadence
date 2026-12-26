@@ -58,7 +58,7 @@ export function plan(beat: Beat, mine: Mine): Play[] {
   const spanOf = (e: { step: number; length: number }) => ms(time(Math.min(total, e.step + e.length)) - time(e.step));
   const plays: Play[] = [];
 
-  for (const row of rowsOf(song)) {
+  for (const row of rowsOf(beat)) {
     const mix = mixOf(beat, row);
     if (!mix.on) continue;
     const own = soundsFor(row).find((s) => mine.has(s));

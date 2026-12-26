@@ -11,7 +11,8 @@ export const ON_FIELD: Look = { yours: YOURS, added: ADDED, grid: ADDED, gridAlp
 export const ON_STAGE: Look = { yours: YOURS, added: ADDED, grid: YOURS, gridAlpha: 0.35 };
 
 /** Lays the score of a beat out in a box. Narrow screens get a wide score to scroll through. */
-export function scoreIn(box: Box, song: Song, o: { labels: number; edge: number; leastStep?: number; maxDot?: number; onlyUsed?: boolean; fold?: number | "screen" }): Layout {
+export function scoreIn(box: Box, beat: Beat, o: { labels: number; edge: number; leastStep?: number; maxDot?: number; onlyUsed?: boolean; fold?: number | "screen" }): Layout {
+  const song = songOf(beat);
   const used = (row: RowId) => row === "melody" ? song.melody.length : row === "bass" ? song.bass.length : row === "chords" || song.drums.some((d) => d.kind === row || (row === "hat" && d.kind === "openhat"));
   const wide = o.leastStep ? lengthOf(song) * o.leastStep + o.labels + o.edge : 0;
   return layoutScore({
@@ -19,7 +20,7 @@ export function scoreIn(box: Box, song: Song, o: { labels: number; edge: number;
     height: box.height,
     top: box.y,
     bars: song.bars,
-    rows: o.onlyUsed ? rowsOf(song).filter(used) : rowsOf(song),
+    rows: o.onlyUsed ? rowsOf(beat).filter(used) : rowsOf(beat),
     melody: song.melody,
     bass: song.bass,
     left: box.x + o.labels,
@@ -108,7 +109,7 @@ export class RawScene {
 export function rowStates(beat: Beat, hasOwn: boolean): { mine: Set<RowId>; quiet: Set<RowId> } {
   const mine = new Set<RowId>();
   const quiet = new Set<RowId>();
-  for (const row of rowsOf(songOf(beat))) {
+  for (const row of rowsOf(beat)) {
     const mix = mixOf(beat, row);
     if (!mix.on) quiet.add(row);
     if (hasOwn && (beat.justMine || mix.source === "mine")) mine.add(row);

@@ -1,6 +1,6 @@
 import { isExtra, lengthOf, rowsOf, songOf, type Beat } from "../engine/beat";
 import { swung } from "../audio/plan";
-import type { DrumKind } from "../engine/types";
+import type { DrumHit, DrumKind } from "../engine/types";
 
 /** Ticks in one 16th note. */
 const STEP = 120;
@@ -33,8 +33,10 @@ export function writeMidi(beat: Beat): Blob {
     { tick: 0, bytes: [0xff, 0x58, 4, 4, 2, 24, 8] },
     { tick: 0, bytes: [0xff, 0x59, 2, fifths & 255, song.key.mode === "minor" ? 1 : 0] },
   ];
-  const extras = rowsOf(song).filter(isExtra);
+  const extras = rowsOf(beat).filter(isExtra);
   const keyOf = (kind: DrumKind) => DRUM[kind] ?? EXTRAS[Math.max(0, extras.indexOf(kind as `extra${number}`)) % EXTRAS.length];
+  /** When the same drum is hit again. A stroke of a roll has to be let go before that. */
+  const nextOf = (d: DrumHit) => song.drums.find((o) => o.step > d.step && keyOf(o.kind) === keyOf(d.kind))?.step ?? total;
 
   const end = total * STEP;
   const tracks = [
@@ -42,7 +44,7 @@ export function writeMidi(beat: Beat): Blob {
     track(beat.names.voice ?? "Melody", [program(0, 53), ...held(0, song.melody)], end),
     track("Chords", [program(1, 4), ...song.chords.flatMap((c) => held(1, c.midis.map((midi) => ({ ...c, midi }))))], end),
     track("Bass", [program(2, 38), ...held(2, song.bass)], end),
-    track("Drums", song.drums.flatMap((d) => note(9, keyOf(d.kind), d.step, d.step + 0.5, d.velocity)), end),
+    track("Drums", song.drums.flatMap((d) => note(9, keyOf(d.kind), d.step, Math.min(d.step + 0.5, nextOf(d)), d.velocity)), end),
   ];
   return new Blob([Uint8Array.from([...text("MThd"), 0, 0, 0, 6, 0, 1, 0, tracks.length, (STEP * 4) >> 8, (STEP * 4) & 255]), ...tracks], { type: "audio/midi" });
 }

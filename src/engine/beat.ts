@@ -32,12 +32,16 @@ export interface Beat {
   mix: Partial<Record<RowId, RowMix>>;
   /** Plays only what the user recorded, and nothing of Cadence's. */
   justMine: boolean;
+  /** How many semitones the tune is away from where it was hummed. */
+  moved?: number;
 }
 
 const EVEN: RowMix = { source: "both", level: 0, on: true };
 
 export function newBeat(analysis: Analysis, sounds: SoundId[], style: StyleId, names: Beat["names"], id = newId()): Beat {
-  const songs = Object.fromEntries(STYLE_ORDER.map((s) => [s, arrange(analysis, s)])) as Record<StyleId, Song>;
+  // Nobody hears a key in taps. All styles take the one this style likes, so a tune added later fits in every one.
+  const inKey = { ...analysis, key: analysis.key ?? STYLES[style].defaultKey };
+  const songs = Object.fromEntries(STYLE_ORDER.map((s) => [s, arrange(inKey, s)])) as Record<StyleId, Song>;
   const mix: Beat["mix"] = { chords: { ...EVEN, source: "kit" }, bass: { ...EVEN, source: "kit" } };
   for (const row of ["kick", "snare", "hat"] as const) if (!sounds.includes(row)) mix[row] = { ...EVEN, source: "kit" };
   if (!sounds.includes("voice")) mix.melody = { ...EVEN, source: "kit" };
@@ -50,11 +54,15 @@ export const songOf = (b: Beat): Song => b.songs[b.style];
 export const mixOf = (b: Beat, row: RowId): RowMix => b.mix[row] ?? EVEN;
 export const lengthOf = (s: Song): number => s.bars * STEPS_PER_BAR;
 
-/** The rows a beat has, top to bottom. Added sounds sit under the kit. */
-export function rowsOf(song: Song): RowId[] {
-  const extras = [...new Set(song.drums.map((d) => d.kind).filter(isExtra))].sort();
-  return ["melody", "chords", "hat", "snare", "kick", ...extras, "bass"];
+/** The rows a beat has, top to bottom. Added sounds sit under the kit, and stay there while they have no hits. */
+export function rowsOf(b: Beat): RowId[] {
+  const added = (Object.keys(b.names) as SoundId[]).filter(isExtra).sort();
+  return ["melody", "chords", "hat", "snare", "kick", ...added, "bass"];
 }
+
+/** With more rows than this they get too thin to touch. */
+export const MOST_ADDED = 8;
+export const isFull = (b: Beat): boolean => rowsOf(b).filter(isExtra).length >= MOST_ADDED;
 
 export const isExtra = (kind: string): kind is ExtraKind => kind.startsWith("extra");
 
@@ -97,7 +105,7 @@ export function removeHits(b: Beat, row: RowId, step: number): Beat {
 
 /** Adds a row for a sound that was recorded on its own, with hits on the 16ths of this beat. */
 export function addSound(b: Beat, steps: { step: number; velocity: number }[], name: string): { beat: Beat; kind: ExtraKind } {
-  const used = new Set(rowsOf(songOf(b)).filter(isExtra));
+  const used = new Set(rowsOf(b));
   let n = 1;
   while (used.has(`extra${n}`)) n++;
   const kind: ExtraKind = `extra${n}`;
@@ -155,10 +163,9 @@ export function removeNote(b: Beat, voice: Voice, index: number): Beat {
  * hearing one, so it is moved to the key and the grid of the beat.
  */
 export function setHum(b: Beat, hum: Analysis): Beat {
-  const here = songOf(b);
-  const melody = fitHum(hum, here);
+  const { melody, moved } = fitHum(hum, songOf(b));
   if (melody.length === 0) return b;
-  const next = share(edit(b, { melody }));
+  const next = { ...share(edit(b, { melody })), moved };
   const songs = { ...next.songs };
   for (const id of STYLE_ORDER) {
     const song = songs[id];
@@ -170,22 +177,27 @@ export function setHum(b: Beat, hum: Analysis): Beat {
   return { ...next, songs };
 }
 
-function fitHum(hum: Analysis, song: Song): Note[] {
-  if (!hum.key) return [];
+/** The short way round to a note with the same name, never more than half an octave. */
+function shortest(semitones: number): number {
+  const up = ((semitones % 12) + 12) % 12;
+  return up > 6 ? up - 12 : up;
+}
+
+function fitHum(hum: Analysis, song: Song): { melody: Note[]; moved: number } {
+  if (!hum.key) return { melody: [], moved: 0 };
   // Compare the keys in the same mode: A minor and C major share their notes.
   const home = hum.key.mode === song.key.mode ? hum.key.tonic : (hum.key.tonic + (song.key.mode === "minor" ? 9 : 3)) % 12;
-  const up = (((song.key.tonic - home) % 12) + 12) % 12;
-  const shift = up > 6 ? up - 12 : up;
+  const moved = shortest(song.key.tonic - home);
   const { events, length } = ontoGrid(hum, hum.melody, song);
   const total = lengthOf(song);
-  const out: Note[] = [];
+  const melody: Note[] = [];
   for (let from = 0; from < total; from += length) {
     for (const n of events) {
       const step = from + n.step;
-      if (step < total) out.push({ ...n, step, length: Math.min(n.length, total - step), midi: snapToKey(n.midi + shift, song.key), yours: true });
+      if (step < total) melody.push({ ...n, step, length: Math.min(n.length, total - step), midi: snapToKey(n.midi + moved, song.key), yours: true });
     }
   }
-  return out;
+  return { melody, moved };
 }
 
 /** Counts a recording in steps of this beat. Something hummed at half the speed takes twice as many. */
@@ -270,8 +282,11 @@ function reharmonize(song: Song, harmony: Choice[], key: Key): Song {
 /** Moves the whole beat to another key. Switching between major and minor bends the tune to match. */
 export function setKey(b: Beat, key: Key): Beat {
   const old = songOf(b).key;
-  let shift = (((key.tonic - old.tonic) % 12) + 12) % 12;
-  if (shift > 6) shift -= 12;
+  if (key.tonic === old.tonic && key.mode === old.mode) return b;
+  // Measured from where it was hummed. From key to key, trying all of them would climb an octave.
+  const was = b.moved ?? 0;
+  const moved = shortest(key.tonic - old.tonic + was);
+  const shift = moved - was;
   const before = scalePitchClasses(old);
   const after = scalePitchClasses(key);
   const move = (midi: number): number => {
@@ -289,7 +304,7 @@ export function setKey(b: Beat, key: Key): Beat {
     const next = { ...song, melody: song.melody.map((n) => ({ ...n, midi: move(n.midi) })), bass: song.bass.map((n) => ({ ...n, midi: move(n.midi) })) };
     songs[id] = reharmonize(next, song.harmony, key);
   }
-  return { ...b, songs };
+  return { ...b, songs, moved };
 }
 
 // ---- sharing between styles ----

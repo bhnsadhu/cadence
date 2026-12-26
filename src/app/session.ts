@@ -270,7 +270,7 @@ export class Session {
         scene.draw(g, raw, { hits: heard.hits, line: scene.steady(heard.line) }, span.start + Math.min(t, drawing) * FAST, now);
         return !calm;
       }
-      const all = scoreIn(this.box("raw"), song, { labels: 0, edge: this.edge() });
+      const all = scoreIn(this.box("raw"), beat, { labels: 0, edge: this.edge() });
       const snapped = t - drawing - 0.35;
       if (snapped < SNAP) {
         this.paint(null);
@@ -280,7 +280,7 @@ export class Session {
       const at = snapped - SNAP;
       if (at < playing) {
         this.paint(beat.style);
-        const L = all.step < READABLE ? between(all, scoreIn(this.box("raw"), song, { labels: 0, edge: this.edge(), fold: "screen" }), smooth(at / GLIDE)) : all;
+        const L = all.step < READABLE ? between(all, scoreIn(this.box("raw"), beat, { labels: 0, edge: this.edge(), fold: "screen" }), smooth(at / GLIDE)) : all;
         drawScore(g, L, beat, { now: at / stepSeconds, revealed: at, hasOwn: true });
         return true;
       }
@@ -677,7 +677,7 @@ export class Session {
   }
 
   private lay(o: { leastStep?: number; fold?: "screen" }): Layout {
-    return scoreIn(this.box("score"), songOf(this.state.beat!), { labels: this.labels(), edge: this.edge(), ...o });
+    return scoreIn(this.box("score"), this.state.beat!, { labels: this.labels(), edge: this.edge(), ...o });
   }
 
   /** Goes closer to the place under a finger, where every step is big enough to hit. */
@@ -781,7 +781,8 @@ export class Session {
     const { beat } = this.state;
     if (!beat) return;
     const to = typeof next === "function" ? next(beat) : next;
-    if (to === beat) return;
+    // Picking what is already picked is no change, so there is nothing to undo.
+    if (to === beat || JSON.stringify(to) === JSON.stringify(beat)) return;
     this.leaveLink();
     if (merge === null || merge !== this.merging) {
       this.past.push(beat);

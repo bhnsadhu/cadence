@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { analyze } from "./analyze";
 import { arrange, fitTempo } from "./arrange";
 import { mulberry32 } from "./dsp";
-import { EXAMPLE } from "./example";
+import { EXAMPLE } from "./fixtures/example";
 import { recording } from "./fixtures/recording";
 import { STYLES, STYLE_ORDER } from "./styles";
 import { detectKey, scalePitchClasses, snapToKey } from "./theory";
