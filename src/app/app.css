@@ -130,14 +130,6 @@ a {
   font-weight: 600;
   letter-spacing: -0.02em;
 }
-.top a {
-  text-decoration: none;
-}
-.top a:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-  text-decoration-thickness: 2px;
-}
 .mark {
   display: flex;
   align-items: center;
