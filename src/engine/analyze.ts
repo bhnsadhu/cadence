@@ -4,7 +4,7 @@ import { findHits, MIN_SINGING, nameHits, type HeardHit } from "./hits";
 import { findNotes, type HeardNote } from "./notes";
 import { trackPitch } from "./pitch";
 import { detectKey, snapToKey } from "./theory";
-import type { Analysis, DrumHit, DrumKind, Note } from "./types";
+import type { Analysis, DrumHit, KitKind, Note } from "./types";
 import { STEPS_PER_BAR } from "./types";
 
 /** How tightly people play, in seconds. A tap is precise, the start of a hum is not. */
@@ -63,7 +63,9 @@ export function analyze(input: Float32Array, sampleRate: number, opts: AnalyzeOp
       }))
     : [];
 
-  const loop = makeLoop(dedupeDrums(drums), moveToSingingRange(dedupeNotes(melody)));
+  const shift = toSingingRange(melody);
+  const moved = melody.map((n) => ({ ...n, midi: n.midi + shift }));
+  const loop = makeLoop(dedupeDrums(drums), dedupeNotes(moved));
   return {
     bpm: Math.round(grid.bpm),
     ...loop,
@@ -72,6 +74,7 @@ export function analyze(input: Float32Array, sampleRate: number, opts: AnalyzeOp
       seconds: input.length / sampleRate,
       origin: grid.origin,
       stepSeconds,
+      shift,
       hits: hits.map((h, i) => ({ time: h.time, end: h.end, kind: kinds[i], velocity: velocities[i] })),
       notes: sung.map((n) => ({ start: n.start, end: n.end, midi: n.midi })),
       line: line.map((f) => ({ midi: f.midi, level: f.level })),
@@ -83,10 +86,10 @@ export function analyze(input: Float32Array, sampleRate: number, opts: AnalyzeOp
  * People nearly always start on the one, but not always. Moves the bar line to another beat when
  * the kicks and snares clearly say so, and returns the drum names that go with it.
  */
-function placeBarLine(grid: Grid, hits: HeardHit[]): DrumKind[] {
+function placeBarLine(grid: Grid, hits: HeardHit[]): KitKind[] {
   const beat = 60 / grid.bpm;
   const steps = hits.map((h) => stepAt(h.time, grid, TAP_SLACK));
-  let best = { score: -Infinity, beats: 0, kinds: [] as DrumKind[] };
+  let best = { score: -Infinity, beats: 0, kinds: [] as KitKind[] };
   for (const beats of [0, 1, 2, -1]) {
     const named = nameHits(hits, steps.map((s) => s + beats * 4));
     const score = named.score + (beats === 0 ? 0 : -7);
@@ -204,12 +207,12 @@ function trimNotes(notes: Note[], total: number): Note[] {
   return notes.map((n, i) => ({ ...n, length: Math.max(1, Math.min(n.length, (notes[i + 1]?.step ?? total) - n.step)) }));
 }
 
-/** Shifts the whole melody by octaves so it sits around middle C. */
-function moveToSingingRange(notes: Note[]): Note[] {
-  if (notes.length === 0) return notes;
+/** How far to move the whole melody, in octaves, so it sits around middle C. */
+function toSingingRange(notes: Note[]): number {
+  if (notes.length === 0) return 0;
   const mid = median(notes.map((n) => n.midi));
   let shift = 0;
   while (mid + shift < 60) shift += 12;
   while (mid + shift > 76) shift -= 12;
-  return notes.map((n) => ({ ...n, midi: n.midi + shift }));
+  return shift;
 }

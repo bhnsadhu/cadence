@@ -1,0 +1,125 @@
+import { useEffect, useRef, type ReactNode } from "react";
+
+/** A short line and a dot: a hum and a tap. */
+export function Mark() {
+  return (
+    <svg width="40" height="16" viewBox="0 0 40 16" aria-hidden="true">
+      <path d="M6 8h14" stroke="currentColor" strokeWidth="9" strokeLinecap="round" />
+      <circle cx="34" cy="8" r="6" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** Text with musical names in it. The flat or sharp goes up in the corner, where musicians put it. */
+export function Music({ children }: { children: string }) {
+  const parts = children.split(/\b([A-G])([b#])(?=m|d|\s|\W|\d|$)/);
+  return (
+    <>
+      {parts.map((p, i) => {
+        if (i % 3 === 2) {
+          return (
+            <span key={i} className="accidental">
+              <span aria-hidden="true">{p}</span>
+              <span className="unseen">{p === "b" ? " flat" : " sharp"}</span>
+            </span>
+          );
+        }
+        return p;
+      })}
+    </>
+  );
+}
+
+const ICONS = {
+  play: <path d="M6 4.6v14.8L19 12Z" fill="currentColor" stroke="currentColor" strokeWidth="3.6" strokeLinejoin="round" />,
+  pause: <path d="M8 5.2v13.6M16 5.2v13.6" stroke="currentColor" strokeWidth="5" strokeLinecap="round" />,
+  undo: <path d="M8.5 4 4 8.5 8.5 13M4.5 8.5H14a5.75 5.75 0 0 1 0 11.5h-3" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />,
+  redo: <path d="M15.5 4 20 8.5 15.5 13M19.5 8.5H10a5.75 5.75 0 0 0 0 11.5h3" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />,
+  close: <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />,
+  plus: <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />,
+  minus: <path d="M5 12h14" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />,
+};
+
+export function Icon({ name, size = 24 }: { name: keyof typeof ICONS; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      {ICONS[name]}
+    </svg>
+  );
+}
+
+export interface Spot {
+  x: number;
+  y: number;
+  /** Which corner of the panel sits on the spot. */
+  corner?: "top left" | "bottom left" | "bottom right";
+}
+
+/** A small black panel next to what it belongs to. Closes on Escape or a click elsewhere. */
+export function Panel({ at, label, onClose, children, wide }: { at: Spot; label: string; onClose(): void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useEffect(() => {
+    const el = ref.current!;
+    const back = document.activeElement as HTMLElement | null;
+    (el.querySelector<HTMLElement>("[data-first]") ?? el.querySelector<HTMLElement>("input, button") ?? el).focus({ preventScroll: true });
+    const outside = (e: PointerEvent) => {
+      if (!el.contains(e.target as Node)) close.current();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        close.current();
+      }
+      if (e.key !== "Tab") return;
+      const all = [...el.querySelectorAll<HTMLElement>("button, input, a[href]")].filter((x) => !x.hasAttribute("disabled"));
+      const end = e.shiftKey ? all[0] : all.at(-1);
+      if (document.activeElement === end) {
+        e.preventDefault();
+        (e.shiftKey ? all.at(-1) : all[0])?.focus();
+      }
+    };
+    // The click that opened it is still on its way.
+    const wait = setTimeout(() => document.addEventListener("pointerdown", outside, true));
+    el.addEventListener("keydown", key);
+    return () => {
+      clearTimeout(wait);
+      document.removeEventListener("pointerdown", outside, true);
+      el.removeEventListener("keydown", key);
+      if (el.contains(document.activeElement) || document.activeElement === document.body) back?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  const corner = at.corner ?? "top left";
+  const width = wide ? 372 : 316;
+  const left = Math.max(12, Math.min(innerWidth - width - 12, corner.endsWith("right") ? at.x - width : at.x));
+  const vertical = corner.startsWith("bottom") ? { bottom: Math.max(12, innerHeight - at.y) } : { top: at.y };
+  return (
+    <div ref={ref} className="panel" role="dialog" aria-label={label} tabIndex={-1} style={{ left, width: Math.min(width, innerWidth - 24), ...vertical }}>
+      {children}
+    </div>
+  );
+}
+
+export function Choices<T extends string>({ label, value, options, onPick }: { label: string; value: T; options: { id: T; name: ReactNode }[]; onPick(id: T): void }) {
+  return (
+    <div className="choices" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.id} type="button" role="radio" aria-checked={o.id === value} data-first={o.id === value || undefined} onClick={() => onPick(o.id)}>
+          {o.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Switch({ on, onFlip, children }: { on: boolean; onFlip(on: boolean): void; children: ReactNode }) {
+  return (
+    <button type="button" className="switch" role="switch" aria-checked={on} onClick={() => onFlip(!on)}>
+      <i aria-hidden="true" />
+      {children}
+    </button>
+  );
+}

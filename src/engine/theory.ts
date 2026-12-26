@@ -1,6 +1,15 @@
 import type { Key, Mode, Note } from "./types";
 
-export const NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+const SHARPS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const FLATS = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+/** Major keys that are written with flats. A minor key is written like the major key it shares. */
+const FLAT_KEYS = [5, 10, 3, 8, 1];
+
+/** The name musicians would write in this key: Bb in F major, A# in B major. */
+export function noteName(pitchClass: number, key: Key): string {
+  const major = key.mode === "major" ? key.tonic : (key.tonic + 3) % 12;
+  return (FLAT_KEYS.includes(major) ? FLATS : SHARPS)[((pitchClass % 12) + 12) % 12];
+}
 
 const SCALES: Record<Mode, number[]> = {
   major: [0, 2, 4, 5, 7, 9, 11],
@@ -18,7 +27,7 @@ export function scalePitchClasses(key: Key): number[] {
 }
 
 export function keyName(key: Key): string {
-  return `${NOTE_NAMES[key.tonic]} ${key.mode}`;
+  return `${noteName(key.tonic, key)} ${key.mode}`;
 }
 
 function correlation(a: number[], b: number[]): number {
@@ -89,7 +98,7 @@ export function isDiminished(key: Key, degree: number): boolean {
   return (f - r + 12) % 12 === 6;
 }
 
-export function chordName(pcs: number[]): string {
+export function chordName(pcs: number[], key: Key): string {
   const root = pcs[0];
   const iv = pcs.map((p) => (p - root + 12) % 12);
   const third = iv[1];
@@ -102,18 +111,31 @@ export function chordName(pcs: number[]): string {
   else if (seventh === 10) q += q === "dim" ? "" : "7";
   if (third === 3 && fifth === 6 && seventh === 10) q = "m7b5";
   if (iv.length >= 5) q = q.replace("7", "9");
-  return NOTE_NAMES[root] + q;
+  return noteName(root, key) + q;
 }
 
-/** Places pitch classes in a midi window, giving a close voicing. */
-export function voice(pcs: number[], low: number, high: number): number[] {
-  return pcs
-    .map((pc) => {
-      let m = low + ((pc - low) % 12 + 12) % 12;
-      if (m > high) m -= 12;
-      return m;
-    })
-    .sort((a, b) => a - b);
+/**
+ * Places a chord on the keyboard so the hands move as little as possible from the last one.
+ * The first chord sits around `centre`.
+ */
+export function voiceChord(pcs: number[], previous: number[] | null, centre: number): number[] {
+  let best: number[] = [];
+  let bestCost = Infinity;
+  for (let low = centre - 12; low <= centre + 3; low++) {
+    if (!pcs.includes(((low % 12) + 12) % 12)) continue;
+    // Stack the other notes upward from the lowest one.
+    const notes = pcs.map((pc) => midiInOctave(pc, low)).sort((a, b) => a - b);
+    const middle = notes.reduce((s, m) => s + m, 0) / notes.length;
+    let cost = Math.abs(middle - centre) * 0.5;
+    // Two notes a semitone apart at the bottom sound like a mistake.
+    if (notes[1] - notes[0] < 2) cost += 4;
+    if (previous) for (const m of notes) cost += Math.min(...previous.map((p) => Math.abs(p - m)));
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = notes;
+    }
+  }
+  return best;
 }
 
 export function midiInOctave(pc: number, low: number): number {

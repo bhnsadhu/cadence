@@ -1,149 +1,250 @@
-import * as Tone from "tone";
-import type { Layer, Song } from "../engine/types";
-import { STEPS_PER_BAR } from "../engine/types";
-import { createKit, type Kit } from "./kit";
-import { encodeWav } from "./wav";
+import { lengthOf, songOf, type Beat } from "../engine/beat";
+import type { StyleId } from "../engine/types";
+import { audio, wake } from "./context";
+import { Bank } from "./bank";
+import { DESKS, Mixer } from "./mixer";
+import { nameOf, plan, swung, unswung, type Mine, type Play } from "./plan";
 
-type Transport = ReturnType<typeof Tone.getTransport>;
+/** How far ahead sounds are handed to the audio clock. Hidden tabs only wake once a second. */
+const AHEAD = 0.14;
+const AHEAD_HIDDEN = 1.6;
 
-export type Mutes = Record<Layer, boolean>;
-
-export const NO_MUTES: Mutes = { drums: false, bass: false, chords: false, melody: false };
-
-interface Mounted {
-  kit: Kit;
-  parts: Tone.Part[];
-  dispose(): void;
+interface Sounding {
+  id: string;
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+  ends: number;
 }
 
-/** Puts every event of the song on the transport as looping parts. */
-function mount(song: Song, mutes: Mutes, transport: Transport): Mounted {
-  const kit = createKit(song.style);
-  for (const layer of Object.keys(mutes) as Layer[]) kit.channels[layer].mute = mutes[layer];
+/** Plays a beat in a loop, and keeps playing while it is being changed. */
+export class Player {
+  readonly bank = new Bank();
+  /** Whose sounds exist. Set when a recording is opened. */
+  mine: Mine = new Set();
 
-  const ticksPerStep = transport.PPQ / 4;
-  const loopTicks = song.bars * STEPS_PER_BAR * ticksPerStep;
-  const stepSeconds = () => 60 / transport.bpm.value / 4;
+  private beat: Beat | null = null;
+  private plays: Play[] = [];
+  private mixer: Mixer | null = null;
+  private timer = 0;
+  private sounding = new Set<Sounding>();
+  private stopDust: (() => void) | null = null;
 
-  const part = <T extends { step: number }>(events: T[], play: (time: number, ev: T) => void) => {
-    type Ev = { time: string; ev: T };
-    const p = new Tone.Part<Ev>(
-      (time, value) => play(time, (value as unknown as Ev).ev),
-      events.map((ev) => ({ time: `${Math.round(ev.step * ticksPerStep)}i`, ev })),
-    );
-    p.loop = true;
-    p.loopEnd = `${loopTicks}i`;
-    p.start(0);
-    return p;
-  };
+  /** At audio time `time`, the beat is `step` played steps in. Everything is counted from here. */
+  private anchor = { time: 0, step: 0 };
+  private stepSeconds = 0.18;
+  private swing = 0;
+  private total = 32;
+  /** Everything before this step has been handed over. */
+  private done = 0;
+  private replan = 0;
 
-  const parts = [
-    part(song.drums, (t, e) => kit.drum(e.kind, t, e.velocity)),
-    part(song.bass, (t, e) => kit.bass(e.midi, e.length * stepSeconds() * 0.95, t, e.velocity)),
-    part(song.chords, (t, e) => kit.chord(e.midis, e.length * stepSeconds() * 0.98, t, 0.7)),
-    part(song.melody, (t, e) => kit.lead(e.midi, e.length * stepSeconds() * 0.92, t, e.velocity)),
-  ];
-
-  return {
-    kit,
-    parts,
-    dispose() {
-      for (const p of parts) p.dispose();
-      kit.dispose();
-    },
-  };
-}
-
-function configure(transport: Transport, song: Song, bpm: number) {
-  transport.bpm.value = bpm;
-  transport.swing = song.swing;
-  transport.swingSubdivision = "16n";
-  // The parts loop themselves, so the transport just runs.
-  transport.loop = false;
-}
-
-/** Plays a song in the browser and lets the UI change it while it loops. */
-export class LivePlayer {
-  private mounted: Mounted | null = null;
-  private song: Song | null = null;
-  private mutes: Mutes = { ...NO_MUTES };
+  constructor() {
+    document.addEventListener("visibilitychange", () => this.playing && this.hand());
+  }
 
   get playing(): boolean {
-    return Tone.getTransport().state === "started";
+    return this.timer !== 0;
   }
 
-  /** Swaps in a new song. If something is playing, it keeps playing from the same spot. */
-  async load(song: Song, bpm = song.bpm): Promise<void> {
-    const transport = Tone.getTransport();
-    const wasPlaying = this.playing;
-    if (wasPlaying) transport.pause();
-    this.mounted?.dispose();
-    this.song = song;
-    configure(transport, song, bpm);
-    const m = mount(song, this.mutes, transport);
-    this.mounted = m;
-    await m.kit.ready;
-    if (this.mounted !== m) return; // A newer load won.
-    if (wasPlaying) transport.start("+0.05");
+  /** Makes every sound the beat needs. */
+  async prepare(beat: Beat): Promise<void> {
+    await Promise.all([this.bank.prepare(plan(beat, this.mine)), this.mixerFor(beat.style)]);
   }
 
-  async play(): Promise<void> {
-    await Tone.start();
-    if (!this.song) return;
-    const transport = Tone.getTransport();
-    transport.position = 0;
-    transport.start("+0.05");
+  /**
+   * Takes over a new version of the beat. If it is playing, notes that are gone stop, notes that
+   * are new join in, and the loop runs on.
+   */
+  async show(beat: Beat): Promise<void> {
+    const ticket = ++this.replan;
+    const plays = plan(beat, this.mine);
+    await this.bank.prepare(plays);
+    const mixer = await this.mixerFor(beat.style);
+    if (ticket !== this.replan) return; // a newer version came in meanwhile
+    const song = songOf(beat);
+    const oldTotal = this.total;
+    const position = this.playing ? this.played(this.ctx.currentTime) : 0;
+
+    if (mixer !== this.mixer) {
+      this.mixer?.close();
+      this.sounding.clear();
+      this.stopDust?.();
+      this.stopDust = null;
+      mixer.out.connect(this.ctx.destination);
+      this.mixer = mixer;
+    }
+    this.beat = beat;
+    this.plays = plays;
+    this.swing = song.swing;
+    this.total = lengthOf(song);
+    this.stepSeconds = 60 / song.bpm / 4;
+    mixer.setTempo(this.stepSeconds);
+    if (!this.playing) return;
+
+    // The same place in the music, even when a style counts twice as many steps.
+    const step = position * (this.total / oldTotal);
+    this.anchor = { time: this.ctx.currentTime, step };
+    this.done = unswung(step, this.swing);
+    this.join();
+    this.hand();
+    void this.settleDust();
   }
 
-  stop(): void {
-    Tone.getTransport().stop();
+  /** Moves the tempo at once. The notes are remade to fit a moment later. */
+  setTempo(bpm: number) {
+    const now = this.ctx.currentTime;
+    if (this.playing) this.anchor = { time: now, step: this.played(now) };
+    this.stepSeconds = 60 / bpm / 4;
+    this.mixer?.setTempo(this.stepSeconds);
   }
 
-  setBpm(bpm: number): void {
-    Tone.getTransport().bpm.rampTo(bpm, 0.05);
+  /** Starts from the top. `at` is a time on the audio clock, for starting exactly on a beat. */
+  async start(at?: number): Promise<void> {
+    if (!this.beat) return;
+    await wake();
+    if (this.playing) this.halt();
+    if (!this.mixer) await this.show(this.beat);
+    const time = Math.max(at ?? 0, this.ctx.currentTime + 0.06);
+    this.anchor = { time, step: 0 };
+    this.done = 0;
+    this.timer = window.setInterval(() => this.hand(), 30);
+    this.hand();
+    void this.settleDust(time);
   }
 
-  setMuted(layer: Layer, muted: boolean): void {
-    this.mutes[layer] = muted;
-    if (this.mounted) this.mounted.kit.channels[layer].mute = muted;
+  /** The record noise runs along with the styles that have it, and never with only the user's sounds. */
+  private async settleDust(from = 0): Promise<void> {
+    if (!this.playing || !this.mixer?.dusty || this.beat?.justMine) {
+      this.stopDust?.();
+      this.stopDust = null;
+      return;
+    }
+    if (this.stopDust) return;
+    const { mixer } = this;
+    const dust = await this.bank.dust();
+    if (this.playing && this.mixer === mixer && !this.stopDust) this.stopDust = mixer.dust(dust, Math.max(from, this.ctx.currentTime));
   }
 
-  getMutes(): Mutes {
-    return { ...this.mutes };
+  stop() {
+    this.halt();
   }
 
-  /** The 16th-note step under the playhead, or -1 when stopped. */
-  currentStep(): number {
-    if (!this.song || !this.playing) return -1;
-    const t = Tone.getTransport();
-    const step = t.ticks / (t.PPQ / 4);
-    return Math.floor(step) % (this.song.bars * STEPS_PER_BAR);
+  /** Steps since the beat started, as heard this moment. Null when stopped or not there yet. */
+  position(): number | null {
+    if (!this.playing) return null;
+    const late = this.ctx.outputLatency || this.ctx.baseLatency || 0;
+    const step = this.played(this.ctx.currentTime - late);
+    return step < 0 ? null : unswung(step, this.swing);
   }
 
-  dispose(): void {
-    this.stop();
-    this.mounted?.dispose();
-    this.mounted = null;
+  /** Lets the user hear one sound right away, such as the hit they just placed. */
+  async try(play: Play | undefined): Promise<void> {
+    if (!play || !this.beat) return;
+    await wake();
+    if (!this.mixer) await this.show(this.beat);
+    await this.bank.prepare([play]);
+    this.sound(play, this.ctx.currentTime + 0.005, 0, "try");
+  }
+
+  /** Plays a sound at an exact time, outside the loop. */
+  cue(play: Play, time: number, gain = 1) {
+    if (this.mixer) this.sound({ ...play, gain: play.gain * gain }, time, 0, "cue");
+  }
+
+  current(): readonly Play[] {
+    return this.plays;
+  }
+
+  private get ctx(): AudioContext {
+    return audio();
+  }
+
+  private played(time: number): number {
+    return this.anchor.step + (time - this.anchor.time) / this.stepSeconds;
+  }
+
+  private timeOf(step: number): number {
+    return this.anchor.time + (swung(step, this.swing) - this.anchor.step) * this.stepSeconds;
+  }
+
+  /** Hands the next stretch of the loop to the audio clock. */
+  private hand() {
+    const ahead = document.hidden ? AHEAD_HIDDEN : AHEAD;
+    const until = unswung(Math.max(0, this.played(this.ctx.currentTime + ahead)), this.swing);
+    if (this.plays.length === 0) {
+      this.done = Math.max(this.done, until);
+      return;
+    }
+    for (let round = Math.floor(this.done / this.total); round * this.total < until; round++) {
+      for (const p of this.plays) {
+        const step = round * this.total + p.step;
+        if (step < this.done - 1e-9 || step >= until) continue;
+        const time = this.timeOf(step);
+        this.sound(p, time, 0, idOf(p, step));
+        if (p.row === "kick") this.mixer?.duck(time);
+      }
+    }
+    this.done = Math.max(this.done, until);
+    for (const s of this.sounding) if (s.ends < this.ctx.currentTime) this.sounding.delete(s);
+  }
+
+  /** After a change: lets go of long notes that are gone, and joins new ones halfway through. */
+  private join() {
+    const now = this.ctx.currentTime;
+    const round = Math.floor(this.done / this.total) * this.total;
+    const wanted = new Map<string, { play: Play; step: number }>();
+    for (const play of this.plays) {
+      if (play.seconds <= 0) continue;
+      for (const step of [round + play.step, round - this.total + play.step]) {
+        const start = this.timeOf(step);
+        if (step >= 0 && start < now && start + play.seconds > now + 0.08) wanted.set(idOf(play, step), { play, step });
+      }
+    }
+    for (const s of this.sounding) {
+      if (s.id === "cue" || s.id === "try") continue;
+      if (wanted.delete(s.id)) continue;
+      s.gain.gain.setTargetAtTime(0, now, 0.015);
+      s.source.stop(now + 0.12);
+      this.sounding.delete(s);
+    }
+    for (const [id, { play, step }] of wanted) this.sound(play, now, now - this.timeOf(step), id);
+  }
+
+  private sound(p: Play, time: number, offset: number, id: string) {
+    const buffer = this.bank.get(p.asset);
+    if (!buffer || !this.mixer) return;
+    const { source, gain } = this.mixer.strike(buffer, p, time, offset);
+    const one: Sounding = { id, source, gain, ends: time + buffer.duration / p.rate - offset };
+    // Short hits always ring out. Only what lasts is worth stopping.
+    if (p.seconds > 0) this.sounding.add(one);
+    source.onended = () => {
+      this.sounding.delete(one);
+      gain.disconnect();
+    };
+  }
+
+  private halt() {
+    window.clearInterval(this.timer);
+    this.timer = 0;
+    const now = this.ctx.currentTime;
+    for (const s of this.sounding) {
+      s.gain.gain.cancelScheduledValues(now);
+      s.gain.gain.setTargetAtTime(0, now, 0.02);
+      s.source.stop(now + 0.15);
+    }
+    this.sounding.clear();
+    this.stopDust?.();
+    this.stopDust = null;
+    // Hits already handed over but not yet heard would still sound. Leaving the desk cuts them off.
+    this.mixer?.close(0.03);
+    this.mixer = null;
+  }
+
+  private async mixerFor(style: StyleId): Promise<Mixer> {
+    if (this.mixer?.style === style) return this.mixer;
+    return new Mixer(this.ctx, style, await this.bank.room(...roomOf(style)));
   }
 }
 
-/** Renders the loop (twice through, plus the reverb tail) to a WAV file. */
-export async function renderWav(song: Song, bpm: number, mutes: Mutes, loops = 2): Promise<Blob> {
-  const loopSeconds = (song.bars * 4 * 60) / bpm;
-  const length = loopSeconds * loops;
-  const buffer = await Tone.Offline(
-    async (ctx) => {
-      const transport = ctx.transport;
-      configure(transport, song, bpm);
-      const m = mount(song, mutes, transport);
-      await m.kit.ready;
-      transport.start(0);
-      transport.stop(length);
-    },
-    length + 1.5,
-    2,
-    44100,
-  );
-  const channels = [0, 1].map((c) => buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1)));
-  return encodeWav(channels, buffer.sampleRate);
-}
+const idOf = (p: Play, step: number) => `${step}:${p.row}:${p.mine}:${nameOf(p.asset)}`;
+const roomOf = (style: StyleId) => DESKS[style].room;

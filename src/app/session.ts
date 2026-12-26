@@ -1,0 +1,729 @@
+import {
+  addSound,
+  isExtra,
+  lengthOf,
+  newBeat,
+  placeSound,
+  setHum,
+  setName,
+  setMix,
+  setTempo,
+  songOf,
+  suggestStyle,
+  type Beat,
+  type SoundId,
+} from "../engine/beat";
+import { keyName } from "../engine/theory";
+import type { Analysis, Heard, StyleId } from "../engine/types";
+import { decode } from "../audio/bank";
+import { wake } from "../audio/context";
+import { Player } from "../audio/player";
+import { oneNote, type Play } from "../audio/plan";
+import { listenForSound, MicError, type Listening, type MicProblem, type Take } from "../audio/recorder";
+import type { Layout } from "../score/layout";
+import { drawScore, middlePitch, ON_STAGE, rawIn, RawScene, scoreIn, spanOf } from "../score/scenes";
+import type { Box, Stage } from "../score/stage";
+import type { Live } from "../sound/live";
+import { studio } from "../sound/studio";
+import { guessTap } from "./names";
+import { allSaved, forget, pack, save, unpack, type Saved } from "./store";
+
+export type Screen = "start" | "listening" | "snap" | "beat";
+
+export interface Problem {
+  title: string;
+  help: string;
+}
+
+/** What a recording made on top of a beat is for. */
+export type Adding = { what: "sound"; row?: SoundId } | { what: "hum" };
+
+export interface State {
+  screen: Screen;
+  beat: Beat | null;
+  /** Whose sounds there are to play with. */
+  has: ReadonlySet<SoundId>;
+  playing: boolean;
+  /** The big line of text while something is being recorded. */
+  caption: string;
+  /** Seconds recorded so far, or null while waiting for the first sound. */
+  recorded: number | null;
+  problem: Problem | null;
+  adding: Adding | null;
+  /** The colour of the page, or null for the black stage. */
+  field: StyleId | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  saved: Saved[];
+}
+
+const PROBLEMS: Record<MicProblem | "silent" | "lost" | "file" | "sound", Problem> = {
+  blocked: { title: "The microphone is blocked.", help: "Allow it for this page in the address bar, then press Record again." },
+  missing: { title: "No microphone found.", help: "Plug one in, or open a voice memo instead." },
+  unsupported: { title: "This browser can't record.", help: "Try Chrome, Safari or Firefox, or open a voice memo instead." },
+  busy: { title: "The microphone didn't start.", help: "Another app may be using it. Close that, then press Record again." },
+  silent: { title: "That was very quiet.", help: "Get a little closer to the laptop and try again." },
+  lost: { title: "No beat in there yet.", help: "Tap a steady rhythm or hum a few clear notes, a little louder." },
+  sound: { title: "The sound didn't start.", help: "Reload the page and try again." },
+  file: { title: "That file won't open.", help: "Voice memos, MP3, M4A and WAV files work." },
+};
+
+export interface Source {
+  take: Take;
+  heard: Heard;
+}
+
+interface Open extends Source {
+  /** Sounds that were recorded later. */
+  taps: Partial<Record<SoundId, Float32Array>>;
+  /** A later hum that took over as the voice. */
+  voice?: Source;
+}
+
+const LONGEST = 8;
+const UNDO = 200;
+
+/**
+ * Everything that happens between the first sound and the finished beat. The components only show
+ * what is in `state` and call the methods.
+ */
+export class Session {
+  readonly player = new Player();
+  state: State = {
+    screen: "start",
+    beat: null,
+    has: new Set(),
+    playing: false,
+    caption: "",
+    recorded: null,
+    problem: null,
+    adding: null,
+    field: null,
+    canUndo: false,
+    canRedo: false,
+    saved: [],
+  };
+
+  private listeners = new Set<() => void>();
+  private stage: Stage | null = null;
+  private areas: { raw: HTMLElement; score: HTMLElement } | null = null;
+  private past: Beat[] = [];
+  private future: Beat[] = [];
+  private merging: string | null = null;
+  private open: Open | null = null;
+  private mic: Listening | null = null;
+  /** Goes up when the user moves on, so slow work for the previous thing is dropped. */
+  private turn = 0;
+  private scene = new RawScene();
+  private revealed = 0;
+  private saving = 0;
+  /** How far a score that is wider than the screen has been scrolled. */
+  scroll = 0;
+
+  subscribe = (f: () => void) => {
+    this.listeners.add(f);
+    return () => void this.listeners.delete(f);
+  };
+  snapshot = () => this.state;
+
+  private set(change: Partial<State>) {
+    this.state = { ...this.state, ...change };
+    for (const f of this.listeners) f();
+    this.stage?.touch();
+  }
+
+  /** Called once the page is there to draw on. */
+  attach(stage: Stage, areas: { raw: HTMLElement; score: HTMLElement }) {
+    this.stage = stage;
+    this.areas = areas;
+    void allSaved().then((saved) => this.set({ saved }));
+    if (this.state.screen === "start") this.home();
+    else this.stage.show(this.paintBeat);
+  }
+
+  detach() {
+    this.stage = null;
+    this.areas = null;
+  }
+
+  // ---- the start screen ----
+
+  home() {
+    this.turn++;
+    this.mic?.cancel();
+    this.mic = null;
+    this.player.stop();
+    this.set({ screen: "start", playing: false, adding: null, field: null, recorded: null, beat: null });
+    void this.demo();
+  }
+
+  /** Shows what happens, without a sound: a recording draws itself, snaps to the beat and becomes one. */
+  private async demo() {
+    const { turn } = this;
+    const example = await loadExample().catch(() => null);
+    if (!example || turn !== this.turn || !this.stage) return;
+    const { heard, beats } = example;
+    const span = spanOf(heard);
+    const middle = middlePitch(heard.line);
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const FAST = 1.5;
+    const drawing = span.seconds / FAST;
+    const SNAP = 1.3;
+    let begun = -1;
+    let round = 0;
+    const scene = new RawScene();
+    this.stage.show((g, _size, now) => {
+      if (turn !== this.turn) return false;
+      if (begun < 0) begun = now;
+      const beat = beats[round % beats.length];
+      const song = songOf(beat);
+      const stepSeconds = 60 / song.bpm / 4;
+      const playing = lengthOf(song) * stepSeconds * (song.bars > 2 ? 0.5 : 1);
+      const t = still ? drawing : now - begun;
+      const raw = rawIn(this.box("raw"), span.start, span.seconds, middle);
+      if (t < drawing + 0.35 || still) {
+        this.paint(null);
+        scene.draw(g, raw, { hits: heard.hits, line: scene.steady(heard.line) }, span.start + Math.min(t, drawing) * FAST, now);
+        return !still;
+      }
+      const L = scoreIn(this.box("raw"), song, { labels: 0, edge: this.edge() });
+      const snapped = t - drawing - 0.35;
+      if (snapped < SNAP) {
+        this.paint(null);
+        scene.snap(g, raw, L, heard, song, snapped / SNAP, now);
+        return true;
+      }
+      const at = snapped - SNAP;
+      if (at < playing) {
+        this.paint(beat.style);
+        drawScore(g, L, beat, { now: at / stepSeconds, revealed: at, hasOwn: true });
+        return true;
+      }
+      begun = now;
+      round++;
+      this.paint(null);
+      return true;
+    });
+  }
+
+  /** Floods the page with a colour, or takes it back to black. */
+  private paint(field: StyleId | null) {
+    if (this.state.field !== field) queueMicrotask(() => this.state.field !== field && this.set({ field }));
+  }
+
+  // ---- recording ----
+
+  async record(adding: Adding | null = null) {
+    if (this.mic) return;
+    const turn = ++this.turn;
+    void wake();
+    this.player.stop();
+    this.set({
+      screen: "listening",
+      playing: false,
+      problem: null,
+      recorded: null,
+      adding,
+      field: adding ? this.state.field : null,
+      caption: adding ? (adding.what === "hum" ? "Hum a tune." : "Make a sound, or tap a rhythm.") : "Go ahead.",
+    });
+    let live: Live | null = null;
+    this.scene = new RawScene();
+    this.stage?.show((g, _size, now) => {
+      const box = this.box("raw");
+      if (!live) {
+        // A dot that breathes with the room shows that the microphone is on.
+        const raw = rawIn(box, 0, 3.2, 60);
+        g.fillStyle = "#fff";
+        g.beginPath();
+        g.arc(box.x + raw.line, raw.mid, raw.line * (0.7 + 1.6 * (this.mic?.level() ?? 0)), 0, 7);
+        g.fill();
+        return true;
+      }
+      live.update();
+      const LEAD = 0.3;
+      const shown = live.seconds - LEAD;
+      const raw = rawIn(box, LEAD, Math.max(3.2, shown * 1.06 + 0.1), middlePitch(live.line.slice(-200)));
+      const view = this.scene.draw(g, raw, { hits: live.hits, line: live.line }, live.seconds, now);
+      g.globalAlpha = 0.9;
+      g.beginPath();
+      g.arc(view.left + shown * view.second, view.dotY, view.dot * (0.16 + 0.3 * live.level), 0, 7);
+      g.fill();
+      g.globalAlpha = 1;
+      this.count(live);
+      return true;
+    });
+
+    let mic: Listening;
+    try {
+      mic = await listenForSound({
+        longest: LONGEST,
+        onStart: (l) => (live = l),
+        onEnd: (take) => {
+          this.mic = null;
+          if (turn !== this.turn) return;
+          if (take) void this.read(take, live);
+          else this.fail("silent");
+        },
+      });
+    } catch (e) {
+      if (turn === this.turn) this.fail(e instanceof MicError ? e.reason : "busy");
+      return;
+    }
+    if (turn !== this.turn) return mic.cancel();
+    this.mic = mic;
+  }
+
+  /** The headline counts along: "3 taps and a hum". */
+  private count(live: Live) {
+    const taps = live.hits.length;
+    const hummed = live.line.filter((f) => f.midi !== null).length > 25;
+    const parts = [taps ? `${taps} ${taps === 1 ? "tap" : "taps"}` : "", hummed ? "a hum" : ""].filter(Boolean);
+    const caption = parts.length ? `${parts.join(" and ").replace(/^a/, "A")}.` : this.state.caption;
+    const recorded = Math.floor(Math.max(0, live.seconds - 0.35) * 10) / 10;
+    if (caption !== this.state.caption || recorded !== this.state.recorded) this.set({ caption, recorded });
+  }
+
+  finishRecording() {
+    if (this.mic) this.mic.stop();
+  }
+
+  /** Back to where they were before they pressed Record. */
+  cancel() {
+    this.mic?.cancel();
+    this.mic = null;
+    this.turn++;
+    if (this.state.beat) this.showBeat();
+    else this.home();
+  }
+
+  private fail(why: keyof typeof PROBLEMS) {
+    this.mic = null;
+    const problem = PROBLEMS[why];
+    if (this.state.beat) this.showBeat();
+    else this.home();
+    this.set({ problem });
+  }
+
+  dismiss() {
+    this.set({ problem: null });
+  }
+
+  // ---- from a recording to a beat ----
+
+  private async read(take: Take, live: Live | null) {
+    const { turn } = this;
+    const { adding } = this.state;
+    this.set({ recorded: null, caption: "One moment." });
+    let analysis: Analysis;
+    try {
+      analysis = await studio.ask("analyze", take.samples, take.rate);
+    } catch {
+      return turn === this.turn && this.fail("lost");
+    }
+    if (turn !== this.turn) return;
+    if (adding) return this.add(adding, take, analysis);
+    if (!analysis.heard) return this.fail(live && live.seconds > 1 ? "lost" : "silent");
+    await this.launch(take, analysis).catch(() => turn === this.turn && this.fail("sound"));
+  }
+
+  /** Plays the recording back as it was, then turns it into a beat in front of them. */
+  async example() {
+    const turn = ++this.turn;
+    void wake();
+    this.set({ screen: "listening", problem: null, field: null, recorded: null, adding: null, caption: "A hum, a knock, a snap." });
+    const example = await loadExample().catch(() => null);
+    if (turn !== this.turn) return;
+    if (!example) return this.fail("sound");
+    await this.replay(example.take, example.analysis, turn).catch(() => turn === this.turn && this.fail("sound"));
+  }
+
+  async openFile(file: Blob) {
+    const turn = ++this.turn;
+    void wake();
+    this.set({ screen: "listening", problem: null, field: null, recorded: null, adding: null, caption: "One moment." });
+    this.stage?.show(null);
+    try {
+      const sound = await decode(await file.arrayBuffer());
+      const take = { samples: trimmed(mono(sound), sound.sampleRate), rate: sound.sampleRate };
+      const analysis = await studio.ask("analyze", take.samples, take.rate);
+      if (turn !== this.turn) return;
+      if (!analysis.heard) return this.fail("lost");
+      this.set({ caption: "Your recording." });
+      await this.replay(take, analysis, turn);
+    } catch {
+      if (turn === this.turn) this.fail("file");
+    }
+  }
+
+  /** Draws a finished recording while it sounds. */
+  private async replay(take: Take, analysis: Analysis, turn: number) {
+    const heard = analysis.heard!;
+    const span = spanOf(heard);
+    const ctx = await wake();
+    const buffer = new AudioBuffer({ length: take.samples.length, sampleRate: take.rate });
+    buffer.copyToChannel(take.samples as Float32Array<ArrayBuffer>, 0);
+    const loud = take.samples.reduce((m, v) => Math.max(m, Math.abs(v)), 0.01);
+    const out = new GainNode(ctx, { gain: 0.8 / loud });
+    const source = new AudioBufferSourceNode(ctx, { buffer });
+    source.connect(out).connect(ctx.destination);
+    const begins = ctx.currentTime + 0.08;
+    source.start(begins, span.start, span.seconds + 0.2);
+    this.scene = new RawScene();
+    const middle = middlePitch(heard.line);
+    this.stage?.show((g, _size, now) => {
+      const t = span.start + Math.max(0, ctx.currentTime - begins);
+      this.scene.draw(g, rawIn(this.box("raw"), span.start, span.seconds, middle), { hits: heard.hits, line: this.scene.steady(heard.line) }, t, now);
+      return true;
+    });
+    // Everything the beat needs is made while the recording plays.
+    const made = this.make(take, analysis);
+    await new Promise((r) => setTimeout(r, (span.seconds + 0.15) * 1000));
+    if (turn !== this.turn) {
+      out.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+      source.stop(ctx.currentTime + 0.1);
+      return;
+    }
+    await this.launch(take, analysis, made);
+  }
+
+  private async make(take: Take, analysis: Analysis): Promise<{ beat: Beat; has: Set<SoundId> }> {
+    const found = await studio.ask("open", take.samples, take.rate, analysis.heard!);
+    this.player.bank.forgetMine();
+    const has = new Set<SoundId>(Object.keys(found.taps) as SoundId[]);
+    if (found.voice) has.add("voice");
+    const names: Beat["names"] = {};
+    for (const [id, bright] of Object.entries(found.taps)) names[id as SoundId] = guessTap(bright!);
+    if (found.voice) names.voice = "hum";
+    return { beat: newBeat(analysis, [...has], suggestStyle(analysis), names), has };
+  }
+
+  /** The snap: the picture straightens while their own tap plays a fill, and the beat drops. */
+  private async launch(take: Take, analysis: Analysis, making = this.make(take, analysis)) {
+    const { turn } = this;
+    const heard = analysis.heard!;
+    const span = spanOf(heard);
+    const middle = middlePitch(heard.line);
+    this.stage?.show((g, _size, now) => {
+      this.scene.draw(g, rawIn(this.box("raw"), span.start, span.seconds, middle), { hits: heard.hits, line: this.scene.steady(heard.line) }, 1e9, now);
+      return true;
+    });
+    const { beat, has } = await making;
+    if (turn !== this.turn) return;
+    const song = songOf(beat);
+    this.player.mine = has;
+    await this.player.show(beat);
+    const fill = fillFor(beat, has);
+    await this.player.bank.prepare(fill);
+    const ctx = await wake();
+    if (turn !== this.turn) return;
+
+    const beats = song.bpm > 108 ? 4 : 2;
+    const stepSeconds = 60 / song.bpm / 4;
+    const from = ctx.currentTime + 0.12;
+    const drop = from + beats * 4 * stepSeconds;
+    for (const p of fill) if (p.step >= -beats * 4) this.player.cue(p, drop + p.step * stepSeconds);
+    void this.player.start(drop);
+
+    this.open = { take, heard, taps: {} };
+    this.past = [];
+    this.future = [];
+    this.set({ screen: "snap", beat, has, recorded: null, caption: analysis.key ? `${song.bpm} bpm in ${keyName(song.key)}.` : `${song.bpm} bpm.` });
+    this.stage?.show((g, _size, now) => {
+      const p = (ctx.currentTime - (ctx.outputLatency || 0) - from) / (drop - from);
+      if (p >= 1) {
+        this.showBeat(true);
+        return true;
+      }
+      this.scene.snap(g, rawIn(this.box("raw"), span.start, span.seconds, middle), this.layout(), heard, song, Math.max(0, p), now, ON_STAGE);
+      return true;
+    });
+  }
+
+  private showBeat(fresh = false) {
+    const { beat } = this.state;
+    if (!beat) return this.home();
+    this.revealed = performance.now() / 1000;
+    if (!fresh) this.revealed -= 10;
+    this.stage?.show(this.paintBeat);
+    this.set({ screen: "beat", field: beat.style, adding: null, playing: this.player.playing, recorded: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
+    this.keep();
+  }
+
+  private paintBeat = (g: Parameters<typeof drawScore>[0], _size: unknown, now: number): boolean => {
+    const { beat, has } = this.state;
+    if (!beat) return false;
+    const since = now - this.revealed;
+    const L = this.layout();
+    g.save();
+    g.translate(-this.scroll, 0);
+    drawScore(g, L, beat, { now: this.player.position(), revealed: since < 1.2 ? since : undefined, hasOwn: has.size > 0 });
+    this.overlay?.(g, L);
+    g.restore();
+    return this.player.playing || since < 1.2;
+  };
+
+  /** Draws what the pointer and the keyboard are on. Set by the editor. */
+  overlay: ((g: Parameters<typeof drawScore>[0], L: Layout) => void) | null = null;
+
+  layout(): Layout {
+    const { beat } = this.state;
+    const narrow = innerWidth < 760;
+    return scoreIn(this.box("score"), songOf(beat!), { labels: this.labels(), edge: this.edge(), leastStep: narrow ? 24 : undefined });
+  }
+
+  private labels(): number {
+    return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--labels")) || 0;
+  }
+
+  private edge(): number {
+    return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--edge")) || 24;
+  }
+
+  private box(which: "raw" | "score"): Box {
+    const r = this.areas?.[which].getBoundingClientRect();
+    return r ? { x: r.left, y: r.top, width: r.width, height: r.height } : { x: 0, y: 0, width: 1, height: 1 };
+  }
+
+  // ---- adding to a beat ----
+
+  private async add(adding: Adding, take: Take, analysis: Analysis) {
+    const { beat } = this.state;
+    if (!beat || !analysis.heard) return this.fail("silent");
+    if (adding.what === "hum") {
+      const next = setHum(beat, analysis);
+      if (next === beat) return this.fail("lost");
+      const sings = await studio.ask("setVoice", take.samples, take.rate, analysis.heard);
+      this.player.bank.forgetMine();
+      const has = new Set(this.state.has);
+      if (sings) has.add("voice");
+      this.player.mine = has;
+      this.set({ has });
+      if (this.open) this.open = { ...this.open, voice: { take, heard: analysis.heard } };
+      this.change(setMix(next.names.voice ? next : setName(next, "voice", "hum"), "melody", { source: sings ? "both" : "kit", on: true }));
+    } else {
+      const best = await studio.ask("best", take.samples, take.rate, analysis.heard);
+      if (!best) return this.fail("lost");
+      let next: Beat;
+      let id = adding.row;
+      const name = guessTap(best.brightness);
+      if (id) next = setMix(setName(beat, id, name), id as "kick", { source: isExtra(id) ? "mine" : "both", on: true });
+      else {
+        const added = addSound(beat, placeSound(beat, analysis), name);
+        id = added.kind;
+        next = added.beat;
+      }
+      await studio.ask("setTap", id, best.samples.slice());
+      this.player.bank.forgetMine();
+      const has = new Set(this.state.has).add(id);
+      this.player.mine = has;
+      if (this.open) this.open = { ...this.open, taps: { ...this.open.taps, [id]: best.samples } };
+      this.set({ has });
+      this.change(next);
+    }
+    this.showBeat();
+    await this.play();
+  }
+
+  // ---- editing ----
+
+  /** Takes over a new version of the beat. Changes with the same `merge` are undone together. */
+  change(next: Beat | ((b: Beat) => Beat), merge: string | null = null, quiet = false) {
+    const { beat } = this.state;
+    if (!beat) return;
+    const to = typeof next === "function" ? next(beat) : next;
+    if (to === beat) return;
+    if (merge === null || merge !== this.merging) {
+      this.past.push(beat);
+      if (this.past.length > UNDO) this.past.shift();
+    }
+    this.merging = merge;
+    this.future = [];
+    this.become(to, quiet);
+  }
+
+  /** The gesture is over. The next change is a new one. */
+  settle() {
+    this.merging = null;
+  }
+
+  undo() {
+    const to = this.past.pop();
+    if (!to || !this.state.beat) return;
+    this.future.push(this.state.beat);
+    this.merging = null;
+    this.become(to);
+  }
+
+  redo() {
+    const to = this.future.pop();
+    if (!to || !this.state.beat) return;
+    this.past.push(this.state.beat);
+    this.merging = null;
+    this.become(to);
+  }
+
+  private become(beat: Beat, quiet = false) {
+    const old = this.state.beat;
+    if (old && old.style !== beat.style) this.revealed = performance.now() / 1000;
+    this.set({ beat, field: this.state.screen === "beat" ? beat.style : this.state.field, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
+    if (!quiet) void this.player.show(beat);
+    this.keep();
+  }
+
+  /** The speed follows the slider at once. The notes are made to fit when it rests. */
+  tempo(bpm: number, merge: string | null = null) {
+    if (!this.state.beat) return;
+    this.change((b) => setTempo(b, bpm), merge, true);
+    this.player.setTempo(songOf(this.state.beat).bpm);
+    window.clearTimeout(this.resting);
+    this.resting = window.setTimeout(() => this.state.beat && void this.player.show(this.state.beat), 180);
+  }
+  private resting = 0;
+
+  async play() {
+    const { beat } = this.state;
+    if (!beat || this.player.playing) return;
+    await wake();
+    await this.player.show(beat);
+    await this.player.start();
+    this.set({ playing: true });
+  }
+
+  pause() {
+    this.player.stop();
+    this.set({ playing: false });
+  }
+
+  toggle() {
+    if (this.state.playing) this.pause();
+    else void this.play();
+  }
+
+  /** Lets them hear the hit or note they just touched, unless the beat is playing anyway. */
+  preview(match: (p: Play) => boolean) {
+    if (this.player.playing || !this.state.beat) return;
+    void this.player.show(this.state.beat).then(() => {
+      for (const p of this.player.current().filter(match)) void this.player.try(p);
+    });
+  }
+
+  /** The same for a note on its way to another pitch. */
+  previewNote(voice: "melody" | "bass", midi: number) {
+    if (this.player.playing || !this.state.beat) return;
+    void this.player.try(oneNote(this.state.beat, this.player.mine, voice, midi));
+  }
+
+  redraw() {
+    this.stage?.touch();
+  }
+
+  // ---- saving ----
+
+  private keep() {
+    window.clearTimeout(this.saving);
+    this.saving = window.setTimeout(() => void this.write(), 700);
+  }
+
+  private async write() {
+    const { beat } = this.state;
+    const { open } = this;
+    if (!beat || !open) return;
+    const { take, heard, taps, voice } = open;
+    await save({
+      id: beat.id,
+      touched: Date.now(),
+      beat,
+      heard,
+      take: pack(take.samples),
+      rate: take.rate,
+      taps,
+      ...(voice ? { voice: { take: pack(voice.take.samples), rate: voice.take.rate, heard: voice.heard } } : null),
+    });
+    this.set({ saved: await allSaved() });
+  }
+
+  async reopen(saved: Saved) {
+    const turn = ++this.turn;
+    void wake();
+    const take = { samples: unpack(saved.take), rate: saved.rate };
+    const found = await studio.ask("open", take.samples, take.rate, saved.heard);
+    for (const [id, tap] of Object.entries(saved.taps)) await studio.ask("setTap", id as SoundId, tap!.slice());
+    const voice = saved.voice && { take: { samples: unpack(saved.voice.take), rate: saved.voice.rate }, heard: saved.voice.heard };
+    if (voice && (await studio.ask("setVoice", voice.take.samples, voice.take.rate, voice.heard))) found.voice = true;
+    if (turn !== this.turn) return;
+    this.player.bank.forgetMine();
+    const has = new Set<SoundId>([...Object.keys(found.taps), ...Object.keys(saved.taps), ...(found.voice ? ["voice"] : [])] as SoundId[]);
+    this.player.mine = has;
+    this.open = { take, heard: saved.heard, taps: saved.taps, voice };
+    this.past = [];
+    this.future = [];
+    this.set({ beat: saved.beat, has, problem: null });
+    this.showBeat(true);
+    await this.play();
+  }
+
+  async remove(id: string) {
+    await forget(id);
+    this.set({ saved: await allSaved() });
+  }
+
+  /** The recording behind the current beat, for the clip. */
+  source(): Open | null {
+    return this.open;
+  }
+}
+
+/** Eight taps that come faster and faster, right before the drop. */
+function fillFor(beat: Beat, has: ReadonlySet<SoundId>): Play[] {
+  const own = (["snare", "kick", "hat"] as const).find((s) => has.has(s));
+  return [-16, -12, -8, -6, -4, -3, -2, -1.5, -1, -0.5].map((step, i) => ({
+    step,
+    row: "snare",
+    mine: own !== undefined,
+    asset: own ? { make: "tap", sound: own, as: "plain" } : { make: "kit", style: beat.style, drum: "snare" },
+    gain: 0.25 + 0.06 * i,
+    rate: 1 + 0.012 * i,
+    seconds: 0,
+  }));
+}
+
+function mono(b: AudioBuffer): Float32Array {
+  const out = b.getChannelData(0).slice();
+  for (let c = 1; c < b.numberOfChannels; c++) b.getChannelData(c).forEach((v, i) => (out[i] += v));
+  return b.numberOfChannels > 1 ? out.map((v) => v / b.numberOfChannels) : out;
+}
+
+/** Cuts a file down to its first ten seconds of sound. */
+function trimmed(x: Float32Array, rate: number): Float32Array {
+  const loud = x.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  const first = Math.max(0, x.findIndex((v) => Math.abs(v) > loud * 0.12));
+  const from = Math.max(0, first - Math.round(0.3 * rate));
+  return x.slice(from, from + Math.round(10 * rate));
+}
+
+interface Example {
+  take: Take;
+  analysis: Analysis;
+  heard: Heard;
+  beats: Beat[];
+}
+
+let example: Promise<Example> | null = null;
+/** A real recording to try it with: someone humming, knocking on wood and snapping their fingers. */
+function loadExample(): Promise<Example> {
+  example ??= (async () => {
+    const file = await fetch("/example/take.m4a");
+    if (!file.ok) throw new Error("The example is missing.");
+    const sound = await decode(await file.arrayBuffer());
+    const take = { samples: mono(sound), rate: sound.sampleRate };
+    const analysis = await studio.ask("analyze", take.samples, take.rate);
+    const first = newBeat(analysis, ["kick", "snare", "voice"], "lofi", {});
+    const beats = (["lofi", "trap", "boombap", "house"] as const).map((style) => ({ ...first, style }));
+    return { take, analysis, heard: analysis.heard!, beats };
+  })();
+  example.catch(() => (example = null));
+  return example;
+}
+
+export const session = new Session();

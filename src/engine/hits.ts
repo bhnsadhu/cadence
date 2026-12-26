@@ -1,6 +1,6 @@
 import { fft, hann, median, percentile } from "./dsp";
 import type { HeardNote } from "./notes";
-import type { DrumKind } from "./types";
+import type { KitKind } from "./types";
 
 /** About 23 ms, whatever the microphone's sample rate. Headsets often record at 16 kHz. */
 const windowFor = (sampleRate: number) => 2 ** Math.round(Math.log2(sampleRate * 0.0232));
@@ -378,7 +378,7 @@ function habit(kind: Basic, step: number): number {
  * bar. When every hit sounds alike, like knocking on one spot of a desk, the place in the bar
  * decides alone. The score says how well the bar line fits, for comparing bar lines.
  */
-export function nameHits(hits: HeardHit[], steps: number[]): { kinds: DrumKind[]; score: number } {
+export function nameHits(hits: HeardHit[], steps: number[]): { kinds: KitKind[]; score: number } {
   const n = hits.length;
   if (n === 0) return { kinds: [], score: 0 };
   const bright = hits.map((h) => h.brightness);
@@ -445,7 +445,7 @@ export function nameHits(hits: HeardHit[], steps: number[]): { kinds: DrumKind[]
   return { kinds, score: best.score };
 }
 
-function byPlace(hits: HeardHit[], steps: number[]): DrumKind[] {
+function byPlace(hits: HeardHit[], steps: number[]): KitKind[] {
   const loud = percentile(hits.map((h) => h.energy), 80);
   return steps.map((s, i) => {
     const at = ((s % 16) + 16) % 16;
