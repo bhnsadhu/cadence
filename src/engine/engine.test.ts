@@ -3,6 +3,7 @@ import { analyze } from "./analyze";
 import { arrange, fitTempo } from "./arrange";
 import { mulberry32 } from "./dsp";
 import { EXAMPLE } from "./example";
+import recording from "./fixtures/example.wav?inline";
 import { STYLES, STYLE_ORDER } from "./styles";
 import { detectKey, scalePitchClasses, snapToKey } from "./theory";
 import type { DrumKind } from "./types";
@@ -210,6 +211,43 @@ describe("analyze: how people really hum", () => {
       addDrum(x, 0.335 + i * 0.5, "hat", 0.4);
     }
     expect(analyze(x, SR).heard?.hits).toHaveLength(8);
+  });
+});
+
+describe("analyze: a real recording", () => {
+  // Someone humming on an old iPod, with a knock on wood and finger snaps.
+  const file = atob(recording.slice(recording.indexOf(",") + 1));
+  const data = new DataView(Uint8Array.from(file, (c) => c.charCodeAt(0)).buffer, file.indexOf("data") + 8);
+  const samples = Float32Array.from({ length: data.byteLength >> 1 }, (_, i) => data.getInt16(i * 2, true) / 32768);
+  const a = analyze(samples, 22050);
+
+  it("finds the tempo and every knock and snap", () => {
+    expect(a.bpm).toBe(81);
+    expect(a.bars).toBe(2);
+    expect(a.drums.map((d) => `${d.step} ${d.kind}`)).toEqual([
+      "0 kick", "4 snare", "7 kick", "10 kick", "12 snare",
+      "16 kick", "20 snare", "23 kick", "26 kick", "28 snare",
+    ]);
+  });
+
+  it("hears the same thing through a headset microphone", () => {
+    const thin = Float32Array.from({ length: Math.floor((samples.length * 16000) / 22050) }, (_, i) => {
+      const at = (i * 22050) / 16000;
+      const k = Math.floor(at);
+      return samples[k] * (1 - (at - k)) + (samples[k + 1] ?? 0) * (at - k);
+    });
+    const b = analyze(thin, 16000);
+    expect(b.bpm).toBe(81);
+    expect(b.drums.map((d) => d.step)).toEqual(a.drums.map((d) => d.step));
+    const same = a.melody.filter((n) => b.melody.some((m) => m.step === n.step && m.midi === n.midi));
+    expect(same.length).toBeGreaterThanOrEqual(a.melody.length - 1);
+  });
+
+  it("reads the tune", () => {
+    expect(a.melody.map((n) => [n.step, n.midi])).toEqual([
+      [0, 53], [2, 58], [4, 62], [6, 65], [8, 70], [10, 65], [12, 58],
+      [14, 63], [19, 60], [24, 67], [26, 72], [28, 67], [30, 62],
+    ]);
   });
 });
 
