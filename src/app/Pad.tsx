@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { addHit, choiceAt, hitAt, isExtra, lengthOf, putNote, removeHits, removeNote, songOf, type Beat } from "../engine/beat";
+import { addHit, choiceAt, hitAt, lengthOf, putNote, removeHits, removeNote, songOf, type Beat, type SoundId } from "../engine/beat";
 import { noteName, scalePitchClasses, snapToKey } from "../engine/theory";
 import type { DrumKind, Key, RowId, Song } from "../engine/types";
 import { lineWidth } from "../score/draw";
 import { endX, midiAtY, pitchY, rowAtY, stepAtX, stepX, type Layout } from "../score/layout";
 import { drawSpotlight, type Spotlight } from "../score/overlay";
+import { labelOf } from "./names";
 import { session } from "./session";
 
 type Voice = "melody" | "bass";
@@ -51,7 +52,7 @@ type Gesture =
 let gestures = 0;
 
 /** The part of the score you can touch: tap steps in and out, drag notes around, pick chords. */
-export function Pad({ beat, L, onChord }: { beat: Beat; L: Layout; onChord(index: number, x: number, y: number): void }) {
+export function Pad({ beat, L, has, onChord }: { beat: Beat; L: Layout; has: ReadonlySet<SoundId>; onChord(index: number, x: number, y: number): void }) {
   const song = songOf(beat);
   const ref = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
@@ -233,7 +234,7 @@ export function Pad({ beat, L, onChord }: { beat: Beat; L: Layout; onChord(index
         <div style={{ width: L.width, height: 1 }} />
       </div>
       {L.rows.map((r) => (
-        <RowKeys key={r.id} row={r.id} beat={beat} L={L} onLight={(s) => ((keyed.current = s), session.redraw())} onToggle={toggle} onChord={onChord} />
+        <RowKeys key={r.id} row={r.id} name={labelOf(beat, r.id, has).text} beat={beat} L={L} onLight={(s) => ((keyed.current = s), session.redraw())} onToggle={toggle} onChord={onChord} />
       ))}
     </>
   );
@@ -247,8 +248,9 @@ const beatName = (step: number) => {
 const spoken = (midi: number, key: Key) => noteName(midi, key).replace("b", " flat").replace("#", " sharp");
 
 /** The same editing from the keyboard: arrows move along a row, Enter puts something there. */
-function RowKeys({ row, beat, L, onLight, onToggle, onChord }: {
+function RowKeys({ row, name, beat, L, onLight, onToggle, onChord }: {
   row: RowId;
+  name: string;
   beat: Beat;
   L: Layout;
   onLight(s: Spotlight | null): void;
@@ -268,8 +270,8 @@ function RowKeys({ row, beat, L, onLight, onToggle, onChord }: {
   const hit = !voice && row !== "chords" ? hitAt(song, row, step) : undefined;
 
   let what: string;
-  if (voice) what = note ? `${spoken(note.midi, song.key)}, ${note.length} steps${note.yours ? ", yours" : ""}` : "empty";
-  else if (row === "chords") what = song.chords.find((c) => c.step >= song.harmony[slot].step)?.name.replace(/^([A-G])b/, "$1 flat").replace(/^([A-G])#/, "$1 sharp") ?? "";
+  if (voice) what = note ? `${spoken(note.midi, song.key)}, ${note.length} ${note.length === 1 ? "step" : "steps"}${note.yours ? ", yours" : ""}` : "empty";
+  else if (row === "chords") what = song.chords.find((c) => c.step >= song.harmony[slot].step)?.name.replace(/^([A-G])b/, "$1 flat ").replace(/^([A-G])#/, "$1 sharp ") ?? "";
   else what = hit ? (hit.yours ? "your hit" : "hit") : "empty";
 
   useEffect(() => {
@@ -327,7 +329,6 @@ function RowKeys({ row, beat, L, onLight, onToggle, onChord }: {
     }
   };
 
-  const name = isExtra(row) ? (beat.names[row] ?? "Added sound") : row;
   return (
     <div
       className="keys"

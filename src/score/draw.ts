@@ -131,7 +131,8 @@ export function drawHit(g: Pen, x: number, y: number, h: Pick<DrumHit, "kind" | 
   const r = unit * sizeOf(h.kind) * (0.72 + 0.28 * h.velocity);
   if (r <= 0) return;
   g.fillStyle = g.strokeStyle = h.yours ? look.yours : look.added;
-  if (h.kind === "openhat") {
+  // Too small for a hole while it is still growing.
+  if (h.kind === "openhat" && r > 2) {
     g.lineWidth = Math.max(1.5, r * 0.42);
     g.beginPath();
     g.arc(x, y, r - g.lineWidth / 2, 0, Math.PI * 2);

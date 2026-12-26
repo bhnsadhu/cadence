@@ -19,12 +19,9 @@ import { STYLES, STYLE_ORDER } from "../engine/styles";
 import { chordName, chordOnDegree, keyName, noteName } from "../engine/theory";
 import type { Key, Mode, RowId } from "../engine/types";
 import { Choices, Icon, Music, Panel, Switch, type Spot } from "./bits";
-import { capital, IDEAS, madeOf, withArticle } from "./names";
+import { IDEAS, labelOf, madeOf, ROW, soundOf, withArticle } from "./names";
 import { Pad } from "./Pad";
 import { session, type State } from "./session";
-
-const ROW: Record<string, string> = { melody: "Melody", chords: "Chords", hat: "Hat", snare: "Snare", kick: "Kick", bass: "Bass" };
-const soundOf = (row: RowId): SoundId | null => (row === "melody" ? "voice" : row === "chords" || row === "bass" ? null : row);
 
 type Open =
   | { what: "row"; row: RowId; at: Spot }
@@ -109,7 +106,7 @@ export function Editor({ s }: { s: State }) {
         })}
       </div>
 
-      <Pad beat={beat} L={L} onChord={(index, x, y) => setOpen({ what: "chord", index, at: { x: x - 16, y: y - 8, corner: y > innerHeight * 0.5 ? "bottom left" : undefined } })} />
+      <Pad beat={beat} L={L} has={s.has} onChord={(index, x, y) => setOpen({ what: "chord", index, at: { x: x - 16, y: y - 8, corner: y > innerHeight * 0.5 ? "bottom left" : undefined } })} />
 
       <div className="dock">
         <button type="button" className="play" aria-label={s.playing ? "Pause" : "Play"} onClick={() => session.toggle()}>
@@ -161,15 +158,6 @@ export function Editor({ s }: { s: State }) {
       )}
     </main>
   );
-}
-
-/** What a row is called: the user's own word for it when it plays their sound. */
-function labelOf(beat: Beat, row: RowId, has: ReadonlySet<SoundId>): { text: string; mine: boolean } {
-  const id = soundOf(row);
-  const { source } = mixOf(beat, row);
-  const word = id && beat.names[id];
-  if (word && has.has(id) && (beat.justMine || source !== "kit")) return { text: capital(word), mine: true };
-  return { text: ROW[row] ?? "Sound", mine: has.size > 0 && (beat.justMine || source === "mine") };
 }
 
 function Title({ beat, onWord }: { beat: Beat; onWord(sound: SoundId, el: Element): void }) {

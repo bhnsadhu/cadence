@@ -20,7 +20,7 @@ export function Music({ children }: { children: string }) {
           return (
             <span key={i} className="accidental">
               <span aria-hidden="true">{p}</span>
-              <span className="unseen">{p === "b" ? " flat" : " sharp"}</span>
+              <span className="unseen">{p === "b" ? " flat " : " sharp "}</span>
             </span>
           );
         }

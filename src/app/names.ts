@@ -1,4 +1,5 @@
-import { isExtra, type Beat, type SoundId } from "../engine/beat";
+import { isExtra, mixOf, type Beat, type SoundId } from "../engine/beat";
+import type { RowId } from "../engine/types";
 
 /** Words to offer when someone names a sound. */
 export const IDEAS: Record<"tap" | "voice", string[]> = {
@@ -45,3 +46,18 @@ export function sentence(names: Beat["names"]): string {
 }
 
 export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** What Cadence calls its own rows. */
+export const ROW: Record<string, string> = { melody: "Melody", chords: "Chords", hat: "Hat", snare: "Snare", kick: "Kick", bass: "Bass" };
+
+/** The sound of the user's that belongs to a row, if there can be one. */
+export const soundOf = (row: RowId): SoundId | null => (row === "melody" ? "voice" : row === "chords" || row === "bass" ? null : row);
+
+/** What a row is called: the user's own word for it when it plays their sound. */
+export function labelOf(beat: Beat, row: RowId, has: ReadonlySet<SoundId>): { text: string; mine: boolean } {
+  const id = soundOf(row);
+  const { source } = mixOf(beat, row);
+  const word = id && beat.names[id];
+  if (word && has.has(id) && (beat.justMine || source !== "kit")) return { text: capital(word), mine: true };
+  return { text: ROW[row] ?? "Sound", mine: has.size > 0 && (beat.justMine || source === "mine") };
+}
