@@ -25,7 +25,7 @@ import { drawScore, middlePitch, ON_STAGE, rawIn, RawScene, scoreIn, spanOf } fr
 import type { Box, Stage } from "../score/stage";
 import type { Live } from "../sound/live";
 import { studio } from "../sound/studio";
-import { guessTap } from "./names";
+import { capital, guessTap } from "./names";
 import { allSaved, forget, pack, save, unpack, type Saved } from "./store";
 
 export type Screen = "start" | "listening" | "snap" | "beat";
@@ -50,6 +50,8 @@ export interface State {
   recorded: number | null;
   problem: Problem | null;
   adding: Adding | null;
+  /** A sound that was just added and still needs its name. */
+  naming: SoundId | null;
   /** The colour of the page, or null for the black stage. */
   field: StyleId | null;
   canUndo: boolean;
@@ -82,6 +84,9 @@ interface Open extends Source {
 
 const LONGEST = 8;
 const UNDO = 200;
+/** Seconds without a sound before it looks like the microphone is off. */
+const PATIENCE = 7;
+const NOTHING = "Nothing yet. Try a little louder.";
 
 /**
  * Everything that happens between the first sound and the finished beat. The components only show
@@ -98,6 +103,7 @@ export class Session {
     recorded: null,
     problem: null,
     adding: null,
+    naming: null,
     field: null,
     canUndo: false,
     canRedo: false,
@@ -117,6 +123,9 @@ export class Session {
   private scene = new RawScene();
   private revealed = 0;
   private saving = 0;
+  private unsaved: { beat: Beat; open: Open } | null = null;
+  /** The beat was playing when they started to record, so it goes on if nothing comes of it. */
+  private resume = false;
   /** How far a score that is wider than the screen has been scrolled. */
   scroll = 0;
 
@@ -136,12 +145,15 @@ export class Session {
   attach(stage: Stage, areas: { raw: HTMLElement; score: HTMLElement }) {
     this.stage = stage;
     this.areas = areas;
+    window.addEventListener("pagehide", this.flush);
     void allSaved().then((saved) => this.set({ saved }));
     if (this.state.screen === "start") this.home();
     else this.stage.show(this.paintBeat);
   }
 
   detach() {
+    window.removeEventListener("pagehide", this.flush);
+    this.flush();
     this.stage = null;
     this.areas = null;
   }
@@ -153,6 +165,7 @@ export class Session {
     this.mic?.cancel();
     this.mic = null;
     this.player.stop();
+    this.flush();
     this.set({ screen: "start", playing: false, adding: null, field: null, recorded: null, beat: null });
     void this.demo();
   }
@@ -217,21 +230,26 @@ export class Session {
     if (this.mic) return;
     const turn = ++this.turn;
     void wake();
+    this.resume = this.state.playing;
     this.player.stop();
     this.set({
       screen: "listening",
       playing: false,
       problem: null,
       recorded: null,
+      naming: null,
       adding,
       field: adding ? this.state.field : null,
       caption: adding ? (adding.what === "hum" ? "Hum a tune." : "Make a sound, or tap a rhythm.") : "Go ahead.",
     });
     let live: Live | null = null;
+    let since = Infinity;
     this.scene = new RawScene();
     this.stage?.show((g, _size, now) => {
       const box = this.box("raw");
       if (!live) {
+        if (this.mic && since === Infinity) since = now;
+        if (now - since > PATIENCE && this.state.caption !== NOTHING) this.set({ caption: NOTHING });
         // A dot that breathes with the room shows that the microphone is on.
         const raw = rawIn(box, 0, 3.2, 60);
         g.fillStyle = "#fff";
@@ -245,11 +263,10 @@ export class Session {
       const shown = live.seconds - LEAD;
       const raw = rawIn(box, LEAD, Math.max(3.2, shown * 1.06 + 0.1), middlePitch(live.line.slice(-200)));
       const view = this.scene.draw(g, raw, { hits: live.hits, line: live.line }, live.seconds, now);
-      g.globalAlpha = 0.9;
+      if (!this.mic) return true;
       g.beginPath();
       g.arc(view.left + shown * view.second, view.dotY, view.dot * (0.16 + 0.3 * live.level), 0, 7);
       g.fill();
-      g.globalAlpha = 1;
       this.count(live);
       return true;
     });
@@ -279,7 +296,7 @@ export class Session {
     const taps = live.hits.length;
     const hummed = live.line.filter((f) => f.midi !== null).length > 25;
     const parts = [taps ? `${taps} ${taps === 1 ? "tap" : "taps"}` : "", hummed ? "a hum" : ""].filter(Boolean);
-    const caption = parts.length ? `${parts.join(" and ").replace(/^a/, "A")}.` : this.state.caption;
+    const caption = parts.length ? `${capital(parts.join(" and "))}.` : this.state.caption;
     const recorded = Math.floor(Math.max(0, live.seconds - 0.35) * 10) / 10;
     if (caption !== this.state.caption || recorded !== this.state.recorded) this.set({ caption, recorded });
   }
@@ -293,20 +310,28 @@ export class Session {
     this.mic?.cancel();
     this.mic = null;
     this.turn++;
-    if (this.state.beat) this.showBeat();
-    else this.home();
+    this.goBack();
+  }
+
+  private goBack() {
+    if (!this.state.beat) return this.home();
+    this.showBeat();
+    if (this.resume) void this.play();
   }
 
   private fail(why: keyof typeof PROBLEMS) {
     this.mic = null;
-    const problem = PROBLEMS[why];
-    if (this.state.beat) this.showBeat();
-    else this.home();
-    this.set({ problem });
+    this.goBack();
+    this.set({ problem: PROBLEMS[why] });
   }
 
   dismiss() {
     this.set({ problem: null });
+  }
+
+  /** The question what the new sound was is on the screen. */
+  asked() {
+    this.set({ naming: null });
   }
 
   // ---- from a recording to a beat ----
@@ -393,7 +418,7 @@ export class Session {
     const has = new Set<SoundId>(Object.keys(found.taps) as SoundId[]);
     if (found.voice) has.add("voice");
     const names: Beat["names"] = {};
-    for (const [id, bright] of Object.entries(found.taps)) names[id as SoundId] = guessTap(bright!);
+    for (const [id, bright] of Object.entries(found.taps)) names[id as SoundId] = guessTap(bright!, Object.values(names));
     if (found.voice) names.voice = "hum";
     return { beat: newBeat(analysis, [...has], suggestStyle(analysis), names), has };
   }
@@ -490,6 +515,7 @@ export class Session {
   private async add(adding: Adding, take: Take, analysis: Analysis) {
     const { beat } = this.state;
     if (!beat || !analysis.heard) return this.fail("silent");
+    let naming: SoundId | null = null;
     if (adding.what === "hum") {
       const next = setHum(beat, analysis);
       if (next === beat) return this.fail("lost");
@@ -506,7 +532,7 @@ export class Session {
       if (!best) return this.fail("lost");
       let next: Beat;
       let id = adding.row;
-      const name = guessTap(best.brightness);
+      const name = guessTap(best.brightness, Object.entries(beat.names).flatMap(([k, n]) => (k === id ? [] : [n])));
       if (id) next = setMix(setName(beat, id, name), id as "kick", { source: isExtra(id) ? "mine" : "both", on: true });
       else {
         const added = addSound(beat, placeSound(beat, analysis), name);
@@ -520,8 +546,10 @@ export class Session {
       if (this.open) this.open = { ...this.open, taps: { ...this.open.taps, [id]: best.samples } };
       this.set({ has });
       this.change(next);
+      naming = id;
     }
     this.showBeat();
+    this.set({ naming });
     await this.play();
   }
 
@@ -620,28 +648,37 @@ export class Session {
 
   // ---- saving ----
 
+  /** Saves this version in a moment, unless a newer one comes first. */
   private keep() {
-    window.clearTimeout(this.saving);
-    this.saving = window.setTimeout(() => void this.write(), 700);
-  }
-
-  private async write() {
     const { beat } = this.state;
     const { open } = this;
     if (!beat || !open) return;
-    const { take, heard, taps, voice } = open;
-    await save({
-      id: beat.id,
+    if (this.unsaved && this.unsaved.beat.id !== beat.id) this.flush();
+    window.clearTimeout(this.saving);
+    this.unsaved = { beat, open };
+    this.saving = window.setTimeout(this.flush, 700);
+  }
+
+  /** Saves now what was waiting. */
+  private flush = () => {
+    window.clearTimeout(this.saving);
+    const { unsaved } = this;
+    this.unsaved = null;
+    if (!unsaved) return;
+    const { take, heard, taps, voice } = unsaved.open;
+    void save({
+      id: unsaved.beat.id,
       touched: Date.now(),
-      beat,
+      beat: unsaved.beat,
       heard,
       take: pack(take.samples),
       rate: take.rate,
       taps,
       ...(voice ? { voice: { take: pack(voice.take.samples), rate: voice.take.rate, heard: voice.heard } } : null),
-    });
-    this.set({ saved: await allSaved() });
-  }
+    })
+      .then(allSaved)
+      .then((saved) => this.set({ saved }));
+  };
 
   async reopen(saved: Saved) {
     const turn = ++this.turn;

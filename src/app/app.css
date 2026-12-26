@@ -55,6 +55,10 @@ button {
 a {
   color: inherit;
 }
+::selection {
+  background: #fff;
+  color: #000;
+}
 :focus-visible {
   outline: 3px solid var(--ink);
   outline-offset: 4px;

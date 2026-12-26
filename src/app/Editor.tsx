@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   isExtra,
   mixOf,
@@ -68,6 +68,14 @@ export function Editor({ s }: { s: State }) {
     return () => window.removeEventListener("keydown", key);
   }, []);
 
+  // The best part of adding a sound is saying what it was.
+  useEffect(() => {
+    const word = s.naming && document.querySelector(`[data-sound="${s.naming}"]`);
+    if (!word) return;
+    setOpen({ what: "word", sound: s.naming!, at: under(word) });
+    session.asked();
+  }, [s.naming]);
+
   const under = (el: Element, gap = 10): Spot => {
     const r = el.getBoundingClientRect();
     return { x: r.left, y: r.bottom + gap };
@@ -81,7 +89,7 @@ export function Editor({ s }: { s: State }) {
 
   return (
     <main className="beat">
-      <Title beat={beat} onWord={(sound, el) => setOpen({ what: "word", sound, at: under(el) })} />
+      <Title beat={beat} size={size} onWord={(sound, el) => setOpen({ what: "word", sound, at: under(el) })} />
 
       <div className="labels">
         {L.rows.map((r) => {
@@ -160,10 +168,23 @@ export function Editor({ s }: { s: State }) {
   );
 }
 
-function Title({ beat, onWord }: { beat: Beat; onWord(sound: SoundId, el: Element): void }) {
+function Title({ beat, size, onWord }: { beat: Beat; size: number; onWord(sound: SoundId, el: Element): void }) {
   const words = madeOf(beat.names);
+  const ref = useRef<HTMLHeadingElement>(null);
+  const text = `${beat.justMine}${words.map((w) => w.name).join()}`;
+
+  // As big as fits on one line. A long list gets two smaller ones.
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    el.style.cssText = "white-space: nowrap; width: max-content; right: auto";
+    const wide = el.offsetWidth;
+    el.style.cssText = "";
+    const least = innerWidth < 760 ? 1 : 0.58;
+    el.style.fontSize = `${parseFloat(getComputedStyle(el).fontSize) * Math.max(least, Math.min(1, el.offsetWidth / wide))}px`;
+  }, [text, size]);
+
   return (
-    <h1 className="made">
+    <h1 ref={ref} className="made">
       Made out of {beat.justMine ? "nothing but " : ""}
       {words.map(({ sound, name }, i) => {
         const full = withArticle(name);
@@ -173,7 +194,7 @@ function Title({ beat, onWord }: { beat: Beat; onWord(sound: SoundId, el: Elemen
           <span key={sound}>
             {join}
             {article}
-            <button type="button" title="Rename" onClick={(e) => onWord(sound, e.currentTarget)}>
+            <button type="button" title="Rename" data-sound={sound} onClick={(e) => onWord(sound, e.currentTarget)}>
               {name}
             </button>
           </span>

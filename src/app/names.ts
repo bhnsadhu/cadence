@@ -7,12 +7,19 @@ export const IDEAS: Record<"tap" | "voice", string[]> = {
   voice: ["hum", "whistle", "voice", "beatbox"],
 };
 
-/** A first guess from how bright a tap sounds. The user can always correct it. */
-export function guessTap(brightness: number): string {
-  if (brightness < 1000) return "knock";
-  if (brightness < 2800) return "tap";
-  if (brightness < 4300) return "clap";
-  return "snap";
+/** Words for a tap, from dull to bright. */
+const SOUNDS_LIKE: [below: number, words: string[]][] = [
+  [1000, ["knock", "thump", "bump"]],
+  [2800, ["tap", "pat", "flick"]],
+  [4300, ["clap", "slap", "click"]],
+  [Infinity, ["snap", "tick", "clink"]],
+];
+
+/** A first guess from how bright a tap sounds, not used yet in this beat. The user can always correct it. */
+export function guessTap(brightness: number, taken: Iterable<string | undefined> = []): string {
+  const words = SOUNDS_LIKE.find(([below]) => brightness < below)![1];
+  const used = new Set(taken);
+  return words.find((w) => !used.has(w)) ?? words[0];
 }
 
 const NO_ARTICLE = /^(a|an|the|my|our|your|his|her|their|its|some|this|that|these|those|one|two|three|four|\d+|\S+'s)\b/i;
@@ -58,6 +65,6 @@ export function labelOf(beat: Beat, row: RowId, has: ReadonlySet<SoundId>): { te
   const id = soundOf(row);
   const { source } = mixOf(beat, row);
   const word = id && beat.names[id];
-  if (word && has.has(id) && (beat.justMine || source !== "kit")) return { text: capital(word), mine: true };
+  if (word && has.has(id) && (beat.justMine || source !== "kit")) return { text: capital(word.replace(/^(an?|the)\s+/i, "")), mine: true };
   return { text: ROW[row] ?? "Sound", mine: has.size > 0 && (beat.justMine || source === "mine") };
 }

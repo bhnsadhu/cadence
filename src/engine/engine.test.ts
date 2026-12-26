@@ -122,6 +122,12 @@ describe("analyze: humming", () => {
     expect(a.melody.filter((n) => n.step % 4 === 0).length / a.melody.length).toBeGreaterThanOrEqual(0.75);
   });
 
+  it("hears nothing in hiss, however loud", () => {
+    const r = mulberry32(3);
+    const hiss = Float32Array.from({ length: SR * 3 }, () => (r() - 0.5) * 0.3);
+    expect(analyze(hiss, SR).heard).toBeUndefined();
+  });
+
   it("returns an empty analysis for silence", () => {
     const a = analyze(buffer(3), SR);
     expect(a.drums).toHaveLength(0);

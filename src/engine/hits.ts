@@ -90,7 +90,8 @@ export function candidates(
 
   const loudest = Math.max(...spikes);
   if (loudest <= 0) return [];
-  const threshold = voice ? voice.total * 0.004 : Math.max(loudest * 0.012, percentile(spikes, 50) * 12, 1e-7);
+  // Hiss and rumble flicker, so without a voice a hit also has to stand out from what is always there.
+  const threshold = voice ? voice.total * 0.004 : Math.max(loudest * 0.012, percentile(spikes, 50) * 12, usualEnergy(energy, frames) * 4, 1e-7);
   const reach = Math.round(0.035 * rate);
   const at = peaksOf(spikes, reach).filter((f) => spikes[f] >= threshold);
   // A tap quieter than the voice shows no excess, but its click still gives it away.
@@ -109,6 +110,11 @@ export function candidates(
       const hit = describe(x, sampleRate, size, f, energy, own, frames);
       return { hit, clues: weigh(spike, voice?.total ?? 1, clicks?.at(hit.time) ?? 0) };
     });
+}
+
+/** What a typical moment of the recording carries, over all bands. */
+function usualEnergy(energy: Float64Array, frames: number): number {
+  return median(Array.from({ length: frames }, (_, f) => sum(energy.subarray(f * BANDS, (f + 1) * BANDS))));
 }
 
 function sum(values: Float64Array): number {
