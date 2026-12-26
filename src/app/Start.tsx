@@ -60,7 +60,7 @@ const LONGEST = 8;
 export function Listening({ s }: { s: State }) {
   const waiting = s.recorded === null;
   return (
-    <main className="screen">
+    <main className={`screen ${s.screen}`}>
       <h1 className="big" aria-live="polite">
         <Music>{s.caption}</Music>
       </h1>

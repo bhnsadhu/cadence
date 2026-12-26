@@ -2,7 +2,7 @@ import type { Bank } from "../audio/bank";
 import { render } from "../audio/render";
 import { RATE } from "../sound/synth";
 import { drawClip, HEIGHT, WIDTH, type Film } from "./clip";
-import { PACKET, writeMp4, type Chunk, type VideoTrack } from "./mp4";
+import { audioConfig, PACKET, writeMp4, type Chunk, type VideoTrack } from "./mp4";
 import type { Story } from "./story";
 
 export const FPS = 30;
@@ -159,7 +159,7 @@ async function encodeClip(film: Film, sound: AudioBuffer, setup: Setup, { onProg
   onProgress(1);
   return writeMp4(
     { width: WIDTH, height: HEIGHT, fps: FPS, description: bytesOf(look.description), color: colorOf(look.colorSpace), chunks: pictures },
-    { sampleRate: RATE, channels: 2, description: bytesOf(tone.description), bitrate: 192_000, priming, samples: sound.length, chunks: packets },
+    { sampleRate: RATE, channels: 2, description: audioConfig(bytesOf(tone.description)), bitrate: 192_000, priming, samples: sound.length, chunks: packets },
   );
 }
 

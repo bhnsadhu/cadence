@@ -886,6 +886,10 @@ input[type="range"]::-moz-range-thumb {
     font-size: min(16.3vw, 9.4dvh);
     line-height: 0.98;
   }
+  /* One line, clear of the score that is about to land. */
+  .snap .big {
+    font-size: min(10vw, 9.4dvh);
+  }
   .sub {
     margin-top: 16px;
     padding: 0;

@@ -29,6 +29,36 @@ export interface AudioTrack {
   chunks: Chunk[];
 }
 
+/**
+ * The AudioSpecificConfig in an encoder's description. Most browsers hand over just that. Safari puts
+ * it in a whole ES descriptor, the way Apple's own files carry it.
+ */
+export function audioConfig(d: Uint8Array): Uint8Array {
+  if (d[0] !== 3) return d;
+  let at = 0;
+  const open = () => {
+    const tag = d[at++];
+    let size = 0;
+    let byte: number;
+    do {
+      byte = d[at++];
+      size = (size << 7) | (byte & 127);
+    } while (byte & 128);
+    return { tag, size };
+  };
+  open();
+  const flags = d[at + 2];
+  at += 3;
+  if (flags & 128) at += 2;
+  if (flags & 64) at += d[at] + 1;
+  if (flags & 32) at += 2;
+  open();
+  at += 13;
+  const { tag, size } = open();
+  if (tag !== 5) throw new Error("The encoder described its sound in a way this doesn't know.");
+  return d.slice(at, at + size);
+}
+
 type Part = Uint8Array | number[] | string;
 
 const u16 = (v: number) => [(v >> 8) & 255, v & 255];
