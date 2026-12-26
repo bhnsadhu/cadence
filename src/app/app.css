@@ -372,14 +372,15 @@ a {
 .thing {
   white-space: nowrap;
 }
+/* A line to write on, like the blanks in the clip: this word can be changed. */
 .made button {
   white-space: normal;
   font-weight: inherit;
   text-align: left;
   pointer-events: auto;
-  text-decoration: underline transparent;
-  text-decoration-thickness: 0.06em;
-  text-underline-offset: 0.12em;
+  text-decoration: underline rgb(255 255 255 / 0.45);
+  text-decoration-thickness: 0.05em;
+  text-underline-offset: 0.13em;
   transition: text-decoration-color 0.15s;
 }
 .made button:hover,
