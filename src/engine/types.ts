@@ -8,6 +8,10 @@ export interface DrumHit {
   kind: DrumKind;
   /** 0..1 */
   velocity: number;
+  /** True when the user played it, false or missing when Cadence added it. */
+  yours?: boolean;
+  /** Which heard hit this came from. */
+  from?: number;
 }
 
 export interface Note {
@@ -17,6 +21,10 @@ export interface Note {
   midi: number;
   /** 0..1 */
   velocity: number;
+  /** True when the user sang it, false or missing when Cadence added it. */
+  yours?: boolean;
+  /** Which heard note this came from. */
+  from?: number;
 }
 
 export type Mode = "major" | "minor";
@@ -27,7 +35,21 @@ export interface Key {
   mode: Mode;
 }
 
-/** What the analyzer heard in a recording, already snapped to a grid. */
+/** The recording as it was performed, before anything is moved onto the grid. */
+export interface Heard {
+  /** Length of the recording in seconds. */
+  seconds: number;
+  /** The moment that became step 0. */
+  origin: number;
+  /** Seconds per step at the tempo the user played. */
+  stepSeconds: number;
+  hits: { time: number; end: number; kind: DrumKind; velocity: number }[];
+  notes: { start: number; end: number; midi: number }[];
+  /** The pitch and loudness of the voice, 100 times a second. */
+  line: { midi: number | null; level: number }[];
+}
+
+/** What the analyzer heard in a recording, snapped to a grid. */
 export interface Analysis {
   bpm: number;
   bars: number;
@@ -35,6 +57,7 @@ export interface Analysis {
   melody: Note[];
   /** Null when there was no melody to read a key from. */
   key: Key | null;
+  heard?: Heard;
 }
 
 export type StyleId = "lofi" | "trap" | "house" | "boombap";

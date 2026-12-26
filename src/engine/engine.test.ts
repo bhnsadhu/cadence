@@ -128,6 +128,129 @@ describe("analyze: humming", () => {
   });
 });
 
+describe("analyze: how people really hum", () => {
+  /** A voice: slow starts, slides between notes, vibrato, breath noise, off standard tuning. */
+  function voice(x: Float32Array, at: number, notes: { midi: number; seconds: number }[], detune = 0) {
+    const r = mulberry32(3);
+    let phase = 0;
+    let midi = notes[0].midi - 1.5; // People scoop up to the first note.
+    let t = 0;
+    const total = notes.reduce((s, n) => s + n.seconds, 0);
+    for (const n of notes) {
+      const count = Math.round(n.seconds * SR);
+      for (let i = 0; i < count; i++) {
+        midi += (n.midi - midi) * (1 - Math.exp(-1 / (0.02 * SR)));
+        const f = 440 * 2 ** ((midi + detune + 0.18 * Math.sin(2 * Math.PI * 5.5 * t) - 69) / 12);
+        phase += (2 * Math.PI * f) / SR;
+        // Every note swells and sags a little, the way a syllable does.
+        const swell = 0.6 + 0.4 * Math.sin(Math.PI * Math.min(1, i / count));
+        const env = Math.min(1, t / 0.05, (total - t) / 0.08) * swell;
+        const j = Math.round(at * SR) + Math.round(t * SR);
+        if (j < x.length) {
+          x[j] +=
+            0.3 * env * (Math.sin(phase) + 0.6 * Math.sin(2 * phase) + 0.35 * Math.sin(3 * phase) + 0.2 * Math.sin(5 * phase)) +
+            0.012 * env * (r() - 0.5);
+        }
+        t += 1 / SR;
+      }
+    }
+  }
+  const beat = 60 / 88;
+  const TUNE = [57, 60, 62, 64, 62, 60, 59, 57].map((midi) => ({ midi, seconds: beat }));
+
+  it("hears no drums in a melody, even without a pause for breath", () => {
+    const x = buffer(6.2);
+    voice(x, 0.3, TUNE);
+    const a = analyze(x, SR);
+    expect(a.drums).toHaveLength(0);
+    expect(a.melody.length).toBeGreaterThanOrEqual(7);
+    expect(a.melody.length).toBeLessThanOrEqual(9);
+  });
+
+  it("reads the same tune from someone singing between the piano keys", () => {
+    for (const detune of [-0.45, -0.3, 0.3, 0.45]) {
+      const x = buffer(6.2);
+      voice(x, 0.3, TUNE, detune);
+      const heard = analyze(x, SR).melody.map((n) => n.midi);
+      const steps = heard.slice(1).map((m, i) => m - heard[i]);
+      expect(steps).toEqual([3, 2, 2, -2, -2, -1, -2]);
+    }
+  });
+
+  it("splits a repeated note where the voice dips", () => {
+    const x = buffer(4);
+    for (let i = 0; i < 4; i++) addHum(x, 0.3 + i * 0.5, 0.46, 60);
+    expect(analyze(x, SR).heard?.notes).toHaveLength(4);
+  });
+
+  it("keeps taps and tune apart when someone does both", () => {
+    const x = buffer(6.2);
+    voice(x, 0.3, TUNE);
+    const at = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => 0.3 + i * beat);
+    at.forEach((t, i) => addDrum(x, t, i % 2 ? "snare" : "kick", 0.9));
+    const a = analyze(x, SR);
+    expect(a.heard?.hits.length).toBeGreaterThanOrEqual(7);
+    expect(a.heard?.hits.length).toBeLessThanOrEqual(9);
+    expect(a.melody.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("reports when each tap really happened", () => {
+    const x = buffer(4);
+    const at = [0.31, 0.82, 1.29, 1.81, 2.3, 2.79];
+    at.forEach((t, i) => addDrum(x, t, i % 2 ? "snare" : "kick"));
+    const heard = analyze(x, SR).heard!.hits.map((h) => h.time);
+    expect(heard).toHaveLength(at.length);
+    heard.forEach((t, i) => expect(Math.abs(t - at[i])).toBeLessThan(0.012));
+  });
+
+  it("counts a bouncing hit once", () => {
+    const x = buffer(4.5);
+    for (let i = 0; i < 8; i++) {
+      addDrum(x, 0.3 + i * 0.5, i % 2 ? "snare" : "kick");
+      addDrum(x, 0.335 + i * 0.5, "hat", 0.4);
+    }
+    expect(analyze(x, SR).heard?.hits).toHaveLength(8);
+  });
+});
+
+describe("analyze: making a loop", () => {
+  const s16 = 60 / 96 / 4;
+  const play = (steps: [number, DrumKind][], lead = 0.3) => {
+    const x = buffer(lead + (Math.max(...steps.map(([s]) => s)) + 6) * s16);
+    for (const [s, k] of steps) addDrum(x, lead + s * s16, k);
+    return analyze(x, SR);
+  };
+  const BAR: [number, DrumKind][] = [[0, "kick"], [4, "snare"], [6, "kick"], [8, "kick"], [12, "snare"]];
+  const bars = (n: number) => Array.from({ length: n }, (_, b) => BAR.map(([s, k]) => [s + b * 16, k] as [number, DrumKind])).flat();
+
+  it("doesn't let the closing hit add an empty bar", () => {
+    const a = play([...bars(2), [32, "kick"]]);
+    expect(a.bars).toBe(2);
+    expect(Math.max(...a.drums.map((d) => d.step))).toBeLessThan(32);
+  });
+
+  it("fills the hole after three bars", () => {
+    const a = play(bars(3));
+    expect(a.bars).toBe(4);
+    const inBar = (b: number) => a.drums.filter((d) => Math.floor(d.step / 16) === b).map((d) => d.step % 16);
+    expect(inBar(3)).toEqual(inBar(1));
+  });
+
+  it("plays a pickup from the end of the loop", () => {
+    const a = play([[-1, "kick"], ...bars(2)], 0.5);
+    expect(a.drums.some((d) => d.step === 0 && d.kind === "kick")).toBe(true);
+    expect(a.drums.some((d) => d.step === 31)).toBe(true);
+  });
+
+  it("marks what the user played", () => {
+    const a = play(bars(2));
+    expect(a.drums.every((d) => d.yours)).toBe(true);
+    const song = arrange(a, "lofi");
+    expect(song.drums.some((d) => d.yours)).toBe(true);
+    expect(song.drums.some((d) => !d.yours)).toBe(true);
+  });
+});
+
 describe("analyze: mixed and tempos", () => {
   for (const bpm of [72, 95, 120, 140]) {
     it(`reads a kick-snare groove at ${bpm} BPM`, () => {
