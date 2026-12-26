@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   isExtra,
   mixOf,
@@ -34,7 +34,7 @@ export function Editor({ s }: { s: State }) {
   const song = songOf(beat);
   const [size, setSize] = useState(0);
   const [open, setOpen] = useState<Open | null>(null);
-  const L = useMemo(() => session.layout(), [beat, size]);
+  const L = useMemo(() => session.layout(), [beat, size, s.closeup]);
 
   useEffect(() => {
     const again = () => setSize((n) => n + 1);
@@ -173,34 +173,35 @@ function Title({ beat, size, onWord }: { beat: Beat; size: number; onWord(sound:
   const ref = useRef<HTMLHeadingElement>(null);
   const text = `${beat.justMine}${words.map((w) => w.name).join()}`;
 
-  // As big as fits on one line. A long list gets two smaller ones.
+  // As big as fits in the room above the score.
   useLayoutEffect(() => {
     const el = ref.current!;
-    el.style.cssText = "white-space: nowrap; width: max-content; right: auto";
-    const wide = el.offsetWidth;
-    el.style.cssText = "";
-    const least = innerWidth < 760 ? 1 : 0.58;
-    el.style.fontSize = `${parseFloat(getComputedStyle(el).fontSize) * Math.max(least, Math.min(1, el.offsetWidth / wide))}px`;
+    el.style.fontSize = "";
+    const style = getComputedStyle(el);
+    const room = parseFloat(style.maxHeight) + 1;
+    for (let px = parseFloat(style.fontSize); (el.scrollHeight > room || el.scrollWidth > el.clientWidth + 1) && px > 15; px -= 1) el.style.fontSize = `${px}px`;
   }, [text, size]);
 
   return (
     <h1 ref={ref} className="made">
-      Made out of {beat.justMine ? "nothing but " : ""}
+      Made out of{beat.justMine && " nothing but"}
       {words.map(({ sound, name }, i) => {
         const full = withArticle(name);
-        const article = full.slice(0, full.length - name.length);
-        const join: ReactNode = i === 0 ? "" : i === words.length - 1 ? " and " : ", ";
+        const last = i === words.length - 1;
         return (
-          <span key={sound}>
-            {join}
-            {article}
-            <button type="button" title="Rename" data-sound={sound} onClick={(e) => onWord(sound, e.currentTarget)}>
-              {name}
-            </button>
-          </span>
+          <Fragment key={sound}>
+            {" "}
+            <span className="thing">
+              {last && i > 0 && "and "}
+              {full.slice(0, full.length - name.length)}
+              <button type="button" title="Rename" data-sound={sound} onClick={(e) => onWord(sound, e.currentTarget)}>
+                {name}
+              </button>
+              {last ? "." : i < words.length - 2 && ","}
+            </span>
+          </Fragment>
         );
       })}
-      .
     </h1>
   );
 }
@@ -216,7 +217,7 @@ function WordPanel({ beat, sound, at, onClose }: { beat: Beat; sound: SoundId; a
     onClose();
   };
   return (
-    <Panel at={at} label="What was it?" onClose={onClose}>
+    <Panel at={at} label="What was it?" onClose={onClose} typing>
       <form
         onSubmit={(e) => {
           e.preventDefault();

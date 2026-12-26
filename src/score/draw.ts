@@ -16,6 +16,7 @@ export interface Look {
   gridAlpha: number;
 }
 
+const FONT = "Cadence, system-ui, sans-serif";
 const SIZE: Record<KitKind, number> = { kick: 1, snare: 0.78, hat: 0.42, openhat: 0.62 };
 const sizeOf = (kind: DrumKind) => SIZE[kind as KitKind] ?? 0.7;
 /** Open and closed hats share a row. Everything else has its own. */
@@ -158,10 +159,14 @@ export function drawGrid(g: Pen, L: Layout, at: number | null, look: Look, alpha
 function drawChords(g: Pen, L: Layout, chords: Chord[], f: BeatFrame, total: number, alpha: number) {
   const row = rowOf(L, "chords");
   if (!row || chords.length === 0) return;
-  const size = Math.min(row.height * 0.4, L.step * 3.4, 44);
+  // Named once at the start of each bar and wherever the chord changes, not for every time it is struck.
+  const barOf = (c: Chord) => Math.floor(c.step / STEPS_PER_BAR);
+  const named = chords.filter((c, i) => i === 0 || c.name !== chords[i - 1].name || barOf(c) !== barOf(chords[i - 1]));
+  const size = nameSize(g, L, named, Math.min(row.height * 0.4, L.step * 3.4, 44));
   const thin = Math.max(1.5, Math.min(4, L.dot * 0.2));
   const gap = thin * 2.1;
-  let last = "";
+  // The names on top of their lines, centred in the row as one block.
+  const bottom = row.mid + (5 * gap + size * 0.84) / 2;
   g.globalAlpha = alpha;
   g.lineCap = "round";
   g.textAlign = "left";
@@ -173,7 +178,6 @@ function drawChords(g: Pen, L: Layout, chords: Chord[], f: BeatFrame, total: num
     g.fillStyle = g.strokeStyle = c.yours ? f.look.yours : f.look.added;
     const x0 = stepX(L, c.step);
     const x1 = lerp(x0, endX(L, c.step + c.length), clamp01(k));
-    const bottom = row.top + row.height * 0.86;
     g.lineWidth = thin * Math.min(1, k) * (1 + 0.6 * kick);
     c.midis.forEach((_, i) => {
       const y = bottom - i * gap;
@@ -182,14 +186,21 @@ function drawChords(g: Pen, L: Layout, chords: Chord[], f: BeatFrame, total: num
       g.lineTo(x1, y);
       g.stroke();
     });
-    // Once at the start of each bar and wherever the chord changes, not for every time it is struck.
-    const place = `${Math.floor(c.step / STEPS_PER_BAR)} ${c.name}`;
-    if (place !== last) {
-      last = place;
-      drawChordName(g, c.name, stepX(L, c.step) - L.dot * 0.4, bottom - 5 * gap - size * 0.12, size);
-    }
+    if (named.includes(c)) drawChordName(g, c.name, stepX(L, c.step) - L.dot * 0.4, bottom - 5 * gap - size * 0.12, size);
   }
   g.globalAlpha = 1;
+}
+
+/** One size for all the names, small enough that none runs into the next. */
+function nameSize(g: Pen, L: Layout, named: Chord[], most: number): number {
+  let size = most;
+  named.forEach((c, i) => {
+    const next = named[i + 1];
+    const room = (next ? stepX(L, next.step) : endX(L, L.bars * STEPS_PER_BAR)) - stepX(L, c.step) - L.step * 0.6;
+    g.font = `600 100px ${FONT}`;
+    size = Math.min(size, (room / g.measureText(c.name).width) * 100);
+  });
+  return size;
 }
 
 /** Takes a chord name apart: its letter, the flat or sharp that belongs up in the corner, and the rest. */
@@ -202,7 +213,7 @@ export function drawChordName(g: Pen, name: string, x: number, y: number, size: 
   const { letter, accidental, rest } = splitName(name);
   const write = (text: string, px: number, rise: number) => {
     if (!text) return;
-    g.font = `600 ${px}px Cadence, system-ui, sans-serif`;
+    g.font = `600 ${px}px ${FONT}`;
     g.fillText(text, x, y - rise);
     x += g.measureText(text).width;
   };

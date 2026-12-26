@@ -80,8 +80,11 @@ export interface Spot {
   corner?: "top left" | "bottom left" | "bottom right";
 }
 
-/** A small black panel next to what it belongs to. Closes on Escape or a click elsewhere. */
-export function Panel({ at, label, onClose, children, wide }: { at: Spot; label: string; onClose(): void; children: ReactNode; wide?: boolean }) {
+/**
+ * A small black panel next to what it belongs to, or at the bottom of a phone, where the thumb is.
+ * Closes on Escape or a click elsewhere.
+ */
+export function Panel({ at, label, onClose, children, wide, typing }: { at: Spot; label: string; onClose(): void; children: ReactNode; wide?: boolean; typing?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -121,8 +124,10 @@ export function Panel({ at, label, onClose, children, wide }: { at: Spot; label:
   const width = wide ? 372 : 316;
   const left = Math.max(12, Math.min(innerWidth - width - 12, corner.endsWith("right") ? at.x - width : at.x));
   const vertical = corner.startsWith("bottom") ? { bottom: Math.max(12, innerHeight - at.y) } : { top: at.y };
+  // While typing, the keyboard covers the bottom.
+  const low = innerWidth < 600 && !typing;
   return (
-    <div ref={ref} className="panel" role="dialog" aria-label={label} tabIndex={-1} style={{ left, width: Math.min(width, innerWidth - 24), ...vertical }}>
+    <div ref={ref} className={low ? "panel low" : "panel"} role="dialog" aria-label={label} tabIndex={-1} style={low ? undefined : { left, width: Math.min(width, innerWidth - 24), ...vertical }}>
       {children}
     </div>
   );

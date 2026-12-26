@@ -18,6 +18,8 @@ export interface Layout {
   gutter: number;
   /** Even more room after every second bar, when the score is shown two bars at a time. */
   fold?: number;
+  /** Too small to touch. A tap goes closer first. */
+  far?: boolean;
   rows: Row[];
   /** Radius of a full-strength kick. Everything else is sized from it. */
   dot: number;
@@ -41,8 +43,8 @@ export interface LayoutOptions {
   top?: number;
   /** Largest dot allowed, for small screens and the clip. */
   maxDot?: number;
-  /** Makes two bars fill the width and puts the rest behind them, this much further apart. */
-  fold?: number;
+  /** Makes two bars fill the width and puts the rest behind them, this much further apart or a whole screen on. */
+  fold?: number | "screen";
 }
 
 export function layoutScore(o: LayoutOptions): Layout {
@@ -71,7 +73,7 @@ export function layoutScore(o: LayoutOptions): Layout {
     bars: o.bars,
     step,
     gutter,
-    fold: o.fold,
+    fold: o.fold === "screen" ? left + (o.right ?? 0) - gutter : o.fold,
     rows,
     dot,
     melody: pitchScale(o.melody, heightOf("melody") - dot * 2.4, 12),
@@ -102,13 +104,42 @@ export function endX(L: Layout, step: number): number {
   return stepX(L, step - 1) + L.step * 0.35;
 }
 
+/** How far apart two pages of two bars are. */
+export function pageWidth(L: Layout): number {
+  return 2 * (STEPS_PER_BAR * L.step + L.gutter) + (L.fold ?? 0);
+}
+
 /** The 16th under a point, or null outside the score. */
 export function stepAtX(L: Layout, x: number): number | null {
+  const page = L.fold === undefined ? 0 : Math.max(0, Math.floor((x - L.left) / pageWidth(L)));
+  const within = x - L.left - page * pageWidth(L);
   const barWidth = STEPS_PER_BAR * L.step + L.gutter;
-  const bar = Math.floor((x - L.left) / barWidth);
-  if (bar < 0 || bar >= L.bars) return null;
-  const inBar = Math.floor((x - L.left - bar * barWidth) / L.step);
+  const inPage = Math.floor(within / barWidth);
+  const bar = page * 2 + inPage;
+  if (inPage < 0 || bar >= L.bars || (L.fold !== undefined && inPage > 1)) return null;
+  const inBar = Math.floor((within - inPage * barWidth) / L.step);
   return bar * STEPS_PER_BAR + Math.min(STEPS_PER_BAR - 1, inBar);
+}
+
+/** On the way from one layout of a song to another. */
+export function between(a: Layout, b: Layout, k: number): Layout {
+  const mix = (x: number, y: number) => x + (y - x) * k;
+  const scale = (x: Layout["melody"], y: Layout["melody"]) => ({ mid: mix(x.mid, y.mid), semitone: mix(x.semitone, y.semitone) });
+  return {
+    ...b,
+    width: mix(a.width, b.width),
+    left: mix(a.left, b.left),
+    step: mix(a.step, b.step),
+    gutter: mix(a.gutter, b.gutter),
+    fold: mix(a.fold ?? 0, b.fold ?? 0),
+    dot: mix(a.dot, b.dot),
+    rows: b.rows.map((r) => {
+      const from = a.rows.find((o) => o.id === r.id) ?? r;
+      return { ...r, top: mix(from.top, r.top), height: mix(from.height, r.height), mid: mix(from.mid, r.mid) };
+    }),
+    melody: scale(a.melody, b.melody),
+    bass: scale(a.bass, b.bass),
+  };
 }
 
 export function rowAtY(L: Layout, y: number): Row | null {

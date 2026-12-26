@@ -20,7 +20,8 @@ import { wake } from "../audio/context";
 import { Player } from "../audio/player";
 import { fillFor, oneNote, type Play } from "../audio/plan";
 import { listenForSound, MicError, type Listening, type MicProblem, type Take } from "../audio/recorder";
-import type { Layout } from "../score/layout";
+import { between, pageWidth, stepAtX, stepX, type Layout } from "../score/layout";
+import { smooth } from "../score/draw";
 import { drawScore, middlePitch, ON_STAGE, rawIn, RawScene, scoreIn, spanOf } from "../score/scenes";
 import type { Box, Stage } from "../score/stage";
 import type { Live } from "../sound/live";
@@ -54,6 +55,8 @@ export interface State {
   naming: SoundId | null;
   /** The sheet to share the beat is open. */
   sharing: boolean;
+  /** On a small screen: close enough to the score to change it with a finger. */
+  closeup: boolean;
   /** The colour of the page, or null for the black stage. */
   field: StyleId | null;
   canUndo: boolean;
@@ -64,12 +67,12 @@ export interface State {
 const PROBLEMS: Record<MicProblem | "silent" | "lost" | "file" | "sound", Problem> = {
   blocked: { title: "The microphone is blocked.", help: "Allow it for this page in the address bar, then press Record again." },
   missing: { title: "No microphone found.", help: "Plug one in, or open a voice memo instead." },
-  unsupported: { title: "This browser can't record.", help: "Try Chrome, Safari or Firefox, or open a voice memo instead." },
-  busy: { title: "The microphone didn't start.", help: "Another app may be using it. Close that, then press Record again." },
-  silent: { title: "That was very quiet.", help: "Get a little closer to the laptop and try again." },
+  unsupported: { title: "This browser can’t record.", help: "Try Chrome, Safari or Firefox, or open a voice memo instead." },
+  busy: { title: "The microphone didn’t start.", help: "Another app may be using it. Close that, then press Record again." },
+  silent: { title: "That was very quiet.", help: "Get a little closer and try again." },
   lost: { title: "No beat in there yet.", help: "Tap a steady rhythm or hum a few clear notes, a little louder." },
-  sound: { title: "The sound didn't start.", help: "Reload the page and try again." },
-  file: { title: "That file won't open.", help: "Voice memos, MP3, M4A and WAV files work." },
+  sound: { title: "The sound didn’t start.", help: "Reload the page and try again." },
+  file: { title: "That file won’t open.", help: "Voice memos, MP3, M4A and WAV files work." },
 };
 
 export interface Source {
@@ -84,11 +87,22 @@ interface Open extends Source {
   voice?: Source;
 }
 
+/** They asked their system for less movement. */
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 const LONGEST = 8;
 const UNDO = 200;
 /** Seconds without a sound before it looks like the microphone is off. */
 const PATIENCE = 7;
 const NOTHING = "Nothing yet. Try a little louder.";
+/** The narrowest steps that can be read. Below that, the score shows two bars at a time. */
+const READABLE = 8;
+/** The narrowest steps that can be hit, with a finger and with a mouse. */
+const TOUCHABLE = { coarse: 21, fine: 11 };
+/** How wide a step is after going closer. */
+const CLOSE = 28;
+/** Seconds it takes to get there. */
+const GLIDE = 0.32;
 
 /**
  * Everything that happens between the first sound and the finished beat. The components only show
@@ -107,6 +121,7 @@ export class Session {
     adding: null,
     naming: null,
     sharing: false,
+    closeup: false,
     field: null,
     canUndo: false,
     canRedo: false,
@@ -115,7 +130,9 @@ export class Session {
 
   private listeners = new Set<() => void>();
   private stage: Stage | null = null;
-  private areas: { raw: HTMLElement; score: HTMLElement } | null = null;
+  /** Where the score is drawn, and where a recording is. */
+  private area: HTMLElement | null = null;
+  private room: HTMLElement | null = null;
   private past: Beat[] = [];
   private future: Beat[] = [];
   private merging: string | null = null;
@@ -131,6 +148,12 @@ export class Session {
   private resume = false;
   /** How far a score that is wider than the screen has been scrolled. */
   scroll = 0;
+  /** The two bars on the screen when it shows two at a time, and how far it has turned to them. */
+  private page = 0;
+  private turned = 0;
+  private painted = 0;
+  /** Where the score is gliding from. */
+  private gliding: { from: Layout; scroll: number; begun: number } | null = null;
 
   subscribe = (f: () => void) => {
     this.listeners.add(f);
@@ -145,9 +168,9 @@ export class Session {
   }
 
   /** Called once the page is there to draw on. */
-  attach(stage: Stage, areas: { raw: HTMLElement; score: HTMLElement }) {
+  attach(stage: Stage, area: HTMLElement) {
     this.stage = stage;
-    this.areas = areas;
+    this.area = area;
     window.addEventListener("pagehide", this.flush);
     void allSaved().then((saved) => this.set({ saved }));
     if (this.state.screen === "start") this.home();
@@ -158,8 +181,13 @@ export class Session {
     window.removeEventListener("pagehide", this.flush);
     this.flush();
     this.stage = null;
-    this.areas = null;
+    this.area = null;
   }
+
+  /** The free part of the start and recording screens. */
+  readonly roomRef = (el: HTMLElement | null) => {
+    if (el) this.room = el;
+  };
 
   // ---- the start screen ----
 
@@ -169,6 +197,7 @@ export class Session {
     this.mic = null;
     this.player.stop();
     this.flush();
+    this.stepBack();
     this.set({ screen: "start", playing: false, adding: null, field: null, recorded: null, beat: null });
     void this.demo();
   }
@@ -181,7 +210,7 @@ export class Session {
     const { heard, beats } = example;
     const span = spanOf(heard);
     const middle = middlePitch(heard.line);
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const calm = still();
     const FAST = 1.5;
     const drawing = span.seconds / FAST;
     const SNAP = 1.3;
@@ -190,28 +219,31 @@ export class Session {
     const scene = new RawScene();
     this.stage.show((g, _size, now) => {
       if (turn !== this.turn) return false;
+      // Nothing to see on a screen that is all words and buttons.
+      if (this.box("raw").height < 90) return false;
       if (begun < 0) begun = now;
       const beat = beats[round % beats.length];
       const song = songOf(beat);
       const stepSeconds = 60 / song.bpm / 4;
       const playing = lengthOf(song) * stepSeconds * (song.bars > 2 ? 0.5 : 1);
-      const t = still ? drawing : now - begun;
+      const t = calm ? drawing : now - begun;
       const raw = rawIn(this.box("raw"), span.start, span.seconds, middle);
-      if (t < drawing + 0.35 || still) {
+      if (t < drawing + 0.35 || calm) {
         this.paint(null);
         scene.draw(g, raw, { hits: heard.hits, line: scene.steady(heard.line) }, span.start + Math.min(t, drawing) * FAST, now);
-        return !still;
+        return !calm;
       }
-      const L = scoreIn(this.box("raw"), song, { labels: 0, edge: this.edge() });
+      const all = scoreIn(this.box("raw"), song, { labels: 0, edge: this.edge() });
       const snapped = t - drawing - 0.35;
       if (snapped < SNAP) {
         this.paint(null);
-        scene.snap(g, raw, L, heard, song, snapped / SNAP, now);
+        scene.snap(g, raw, all, heard, song, snapped / SNAP, now);
         return true;
       }
       const at = snapped - SNAP;
       if (at < playing) {
         this.paint(beat.style);
+        const L = all.step < READABLE ? between(all, scoreIn(this.box("raw"), song, { labels: 0, edge: this.edge(), fold: "screen" }), smooth(at / GLIDE)) : all;
         drawScore(g, L, beat, { now: at / stepSeconds, revealed: at, hasOwn: true });
         return true;
       }
@@ -235,6 +267,7 @@ export class Session {
     void wake();
     this.resume = this.state.playing;
     this.player.stop();
+    this.stepBack();
     this.set({
       screen: "listening",
       playing: false,
@@ -456,6 +489,7 @@ export class Session {
     this.open = { take, heard, taps: {} };
     this.past = [];
     this.future = [];
+    this.stepBack();
     this.set({ screen: "snap", beat, has, recorded: null, caption: analysis.key ? `${song.bpm} bpm in ${keyName(song.key)}.` : `${song.bpm} bpm.` });
     this.stage?.show((g, _size, now) => {
       const p = (ctx.currentTime - (ctx.outputLatency || 0) - from) / (drop - from);
@@ -463,7 +497,7 @@ export class Session {
         this.showBeat(true);
         return true;
       }
-      this.scene.snap(g, rawIn(this.box("raw"), span.start, span.seconds, middle), this.layout(), heard, song, Math.max(0, p), now, ON_STAGE);
+      this.scene.snap(g, rawIn(this.box("raw"), span.start, span.seconds, middle), this.whole(), heard, song, Math.max(0, p), now, ON_STAGE);
       return true;
     });
   }
@@ -473,6 +507,8 @@ export class Session {
     if (!beat) return this.home();
     this.revealed = performance.now() / 1000;
     if (!fresh) this.revealed -= 10;
+    // The recording snapped to the whole score. If that is too small to read, go on to the first two bars.
+    if (fresh) this.gliding = { from: this.whole(), scroll: 0, begun: this.revealed };
     this.stage?.show(this.paintBeat);
     this.set({ screen: "beat", field: beat.style, adding: null, playing: this.player.playing, recorded: null, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
     this.keep();
@@ -482,22 +518,86 @@ export class Session {
     const { beat, has } = this.state;
     if (!beat) return false;
     const since = now - this.revealed;
-    const L = this.layout();
+    const position = this.player.position();
+    let L = this.layout();
+    let { scroll } = this;
+    if (L.far) {
+      const song = songOf(beat);
+      if (position !== null) this.page = L.fold === undefined ? 0 : Math.floor((position % lengthOf(song)) / 32);
+      this.page = Math.min(this.page, Math.ceil(song.bars / 2) - 1);
+      this.turned += (this.page - this.turned) * (1 - Math.exp(-Math.min(0.1, now - this.painted) / 0.07));
+      if (Math.abs(this.page - this.turned) < 0.002 || still()) this.turned = this.page;
+      scroll = L.fold === undefined ? 0 : this.turned * pageWidth(L);
+    }
+    this.painted = now;
+    const k = this.gliding ? smooth((now - this.gliding.begun) / GLIDE) : 1;
+    if (this.gliding && k < 1 && !still()) {
+      L = between(this.gliding.from, L, k);
+      scroll = this.gliding.scroll + (scroll - this.gliding.scroll) * k;
+    } else this.gliding = null;
     g.save();
-    g.translate(-this.scroll, 0);
-    drawScore(g, L, beat, { now: this.player.position(), revealed: since < 1.2 ? since : undefined, hasOwn: has.size > 0 });
+    g.translate(-scroll, 0);
+    drawScore(g, L, beat, { now: position, revealed: since < 1.2 ? since : undefined, hasOwn: has.size > 0 });
     this.overlay?.(g, L);
     g.restore();
-    return this.player.playing || since < 1.2;
+    return this.player.playing || since < 1.2 || this.gliding !== null || this.turned !== this.page;
   };
 
   /** Draws what the pointer and the keyboard are on. Set by the editor. */
   overlay: ((g: Parameters<typeof drawScore>[0], L: Layout) => void) | null = null;
 
+  /** The score as it is on the screen right now. */
   layout(): Layout {
-    const { beat } = this.state;
-    const narrow = innerWidth < 760;
-    return scoreIn(this.box("score"), songOf(beat!), { labels: this.labels(), edge: this.edge(), leastStep: narrow ? 24 : undefined });
+    const L = this.whole();
+    if (L.step >= (matchMedia("(pointer: coarse)").matches ? TOUCHABLE.coarse : TOUCHABLE.fine)) return L;
+    if (this.state.closeup) return this.lay({ leastStep: CLOSE });
+    return { ...(L.step < READABLE ? this.lay({ fold: "screen" }) : L), far: true };
+  }
+
+  /** All of the score, as wide as the screen. */
+  private whole(): Layout {
+    return this.lay({});
+  }
+
+  private lay(o: { leastStep?: number; fold?: "screen" }): Layout {
+    return scoreIn(this.box("score"), songOf(this.state.beat!), { labels: this.labels(), edge: this.edge(), ...o });
+  }
+
+  /** Goes closer to the place under a finger, where every step is big enough to hit. */
+  goCloser(x: number) {
+    const from = this.layout();
+    if (!from.far) return;
+    const scroll = from.fold === undefined ? 0 : this.turned * pageWidth(from);
+    const step = stepAtX(from, x + scroll) ?? 0;
+    this.stand(true);
+    const to = this.layout();
+    this.scroll = Math.max(0, Math.min(to.width - innerWidth, stepX(to, step) - x));
+    this.gliding = { from, scroll, begun: performance.now() / 1000 };
+    this.set({});
+  }
+
+  /** Back to where the whole score can be seen. */
+  goBackOut() {
+    const from = this.layout();
+    this.stand(false);
+    const step = stepAtX(from, this.scroll + innerWidth / 2) ?? 0;
+    this.page = this.turned = Math.floor(step / 32);
+    this.gliding = { from, scroll: this.scroll, begun: performance.now() / 1000 };
+    this.scroll = 0;
+    this.set({});
+  }
+
+  /** The page makes room for the score while they are close to it. */
+  private stand(closeup: boolean) {
+    document.documentElement.classList.toggle("closeup", closeup);
+    this.state = { ...this.state, closeup };
+  }
+
+  /** The next beat starts from a distance, at its beginning. */
+  private stepBack() {
+    this.stand(false);
+    this.scroll = this.page = this.turned = 0;
+    this.gliding = null;
   }
 
   private labels(): number {
@@ -509,7 +609,7 @@ export class Session {
   }
 
   private box(which: "raw" | "score"): Box {
-    const r = this.areas?.[which].getBoundingClientRect();
+    const r = (which === "raw" ? this.room : this.area)?.getBoundingClientRect();
     return r ? { x: r.left, y: r.top, width: r.width, height: r.height } : { x: 0, y: 0, width: 1, height: 1 };
   }
 
@@ -710,6 +810,7 @@ export class Session {
     this.open = { take, heard: saved.heard, taps: saved.taps, voice };
     this.past = [];
     this.future = [];
+    this.stepBack();
     this.set({ beat: saved.beat, has, problem: null });
     this.showBeat(true);
     await this.play();

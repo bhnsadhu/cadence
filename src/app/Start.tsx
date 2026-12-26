@@ -12,6 +12,7 @@ export function Start({ s }: { s: State }) {
       <p className="sub" role={s.problem ? "alert" : undefined}>
         {s.problem ? s.problem.help : "Hum, knock on the desk, snap your fingers. Cadence finds the tempo and the key, and builds the rest."}
       </p>
+      <div ref={session.roomRef} className="room" />
       <div className="go">
         <button type="button" className="main" onClick={() => void session.record()}>
           <i className="red" aria-hidden="true" />
@@ -34,7 +35,7 @@ export function Start({ s }: { s: State }) {
             if (f) void session.openFile(f);
           }}
         />
-        {s.saved.length === 0 && <p className="note">Nothing leaves your computer.</p>}
+        {s.saved.length === 0 && <p className="note">Nothing leaves your device.</p>}
       </div>
       {s.saved.length > 0 && (
         <ul className="tiles" aria-label="Your beats">
@@ -43,7 +44,7 @@ export function Start({ s }: { s: State }) {
             return (
               <li key={b.id}>
                 <button type="button" style={{ background: FIELD[b.beat.style] }} onClick={() => void session.reopen(b)}>
-                  {made}
+                  <span>{made}</span>
                 </button>
               </li>
             );
@@ -63,6 +64,7 @@ export function Listening({ s }: { s: State }) {
       <h1 className="big" aria-live="polite">
         <Music>{s.caption}</Music>
       </h1>
+      <div ref={session.roomRef} className="room" />
       {s.screen === "listening" && s.recorded !== null && (
         <div className="go">
           {/* On the way down, so the sound of the click is not in the recording. */}

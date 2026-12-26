@@ -46,10 +46,10 @@ export function Share({ s }: { s: State }) {
 
   useEffect(() => {
     dialog.current!.showModal();
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const one = new Preview(canvas.current!, beat, s.has, session.source()!, session.player.bank, setP);
     preview.current = one;
-    void one.open(!still);
+    void one.open(!calm);
     return () => one.close();
   }, []);
 

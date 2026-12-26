@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { addHit, choiceAt, hitAt, lengthOf, putNote, removeHits, removeNote, songOf, type Beat, type SoundId } from "../engine/beat";
 import { noteName, scalePitchClasses, snapToKey } from "../engine/theory";
 import type { DrumKind, Key, RowId, Song } from "../engine/types";
@@ -76,6 +76,25 @@ export function Pad({ beat, L, has, onChord }: { beat: Beat; L: Layout; has: Rea
     };
   }, []);
 
+  // Going closer decides where the score is scrolled to, and the element follows.
+  useLayoutEffect(() => {
+    if (!L.far) ref.current!.scrollLeft = session.scroll;
+  }, [L.far, L.width]);
+
+  // A finger on a note moves the note, not the score.
+  const onNote = useRef((_x: number, _y: number) => false as boolean);
+  onNote.current = (x, y) => !L.far && under(L, song, x + session.scroll, y)?.on === "note";
+  useEffect(() => {
+    const el = ref.current!;
+    const start = (e: TouchEvent) => {
+      if (e.touches.length === 1 && onNote.current(e.touches[0].clientX, e.touches[0].clientY)) e.preventDefault();
+    };
+    el.addEventListener("touchstart", start, { passive: false });
+    return () => el.removeEventListener("touchstart", start);
+  }, []);
+
+  useEffect(() => setChosen(null), [L.far]);
+
   const light = (s: Spotlight | null) => {
     if (JSON.stringify(s) === JSON.stringify(spot.current)) return;
     spot.current = s;
@@ -118,6 +137,7 @@ export function Pad({ beat, L, has, onChord }: { beat: Beat; L: Layout; has: Rea
 
   const down = (e: PointerEvent) => {
     if (e.button !== 0) return;
+    if (L.far) return session.goCloser(e.clientX);
     const x = e.clientX + session.scroll;
     const u = under(L, song, x, e.clientY);
     if (!u) return setChosen(null);
@@ -167,6 +187,7 @@ export function Pad({ beat, L, has, onChord }: { beat: Beat; L: Layout; has: Rea
       return;
     }
     if (e.pointerType === "touch") return;
+    if (L.far) return setCursor("zoom-in");
     const u = under(L, song, x, y);
     keyed.current = null;
     setCursor(u?.on === "note" ? (u.end ? "ew-resize" : "grab") : u ? "pointer" : "default");
@@ -227,12 +248,18 @@ export function Pad({ beat, L, has, onChord }: { beat: Beat; L: Layout; has: Rea
           }
         }}
         onScroll={(e) => {
+          if (L.far) return;
           session.scroll = e.currentTarget.scrollLeft;
           session.redraw();
         }}
       >
-        <div style={{ width: L.width, height: 1 }} />
+        <div style={{ width: L.far ? 1 : L.width, height: 1 }} />
       </div>
+      {chosen && (
+        <button type="button" className="plain unnote" onClick={remove}>
+          Remove note
+        </button>
+      )}
       {L.rows.map((r) => (
         <RowKeys key={r.id} row={r.id} name={labelOf(beat, r.id, has).text} beat={beat} L={L} onLight={(s) => ((keyed.current = s), session.redraw())} onToggle={toggle} onChord={onChord} />
       ))}

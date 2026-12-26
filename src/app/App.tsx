@@ -11,12 +11,11 @@ import "./app.css";
 export default function App() {
   const s = useSyncExternalStore(session.subscribe, session.snapshot);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const raw = useRef<HTMLDivElement>(null);
   const score = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const stage = new Stage(canvas.current!);
-    session.attach(stage, { raw: raw.current!, score: score.current! });
+    session.attach(stage, score.current!);
     return () => {
       session.detach();
       stage.close();
@@ -49,8 +48,7 @@ export default function App() {
   return (
     <>
       <canvas ref={canvas} className="stage" aria-hidden="true" />
-      <div ref={raw} className="area raw" />
-      <div ref={score} className="area score" />
+      <div ref={score} className="area" />
       <header className="top">
         <button type="button" className="mark" aria-label="Cadence, start page" onClick={() => session.home()}>
           <Mark />
@@ -69,9 +67,15 @@ export default function App() {
             <button type="button" aria-label="Redo" disabled={!s.canRedo} onClick={() => session.redo()}>
               <Icon name="redo" />
             </button>
-            <button type="button" className="give" onClick={() => session.share()}>
-              Share
-            </button>
+            {s.closeup ? (
+              <button type="button" className="give" onClick={() => session.goBackOut()}>
+                Done
+              </button>
+            ) : (
+              <button type="button" className="give" onClick={() => session.share()}>
+                Share
+              </button>
+            )}
           </div>
         )}
       </header>
