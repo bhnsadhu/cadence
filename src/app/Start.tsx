@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { FIELD } from "../score/palette";
-import { Music } from "./bits";
+import { Music, Ring } from "./bits";
 import { capital, sentence } from "./names";
 import { session, type State } from "./session";
 
@@ -66,23 +66,10 @@ export function Listening({ s }: { s: State }) {
       {s.screen === "listening" && s.recorded !== null && (
         <div className="go">
           {/* On the way down, so the sound of the click is not in the recording. */}
-          <button type="button" className="main" autoFocus onPointerDown={() => session.finishRecording()} onClick={() => session.finishRecording()}>
-            <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
-              <circle cx="17" cy="17" r="14.5" fill="none" stroke="#0002" strokeWidth="4" />
-              <circle
-                cx="17"
-                cy="17"
-                r="14.5"
-                fill="none"
-                stroke="#ff2d20"
-                strokeWidth="4"
-                strokeLinecap="round"
-                pathLength="1"
-                strokeDasharray={`${Math.min(1, (s.recorded ?? 0) / LONGEST)} 1`}
-                transform="rotate(-90 17 17)"
-              />
+          <button type="button" className="main stop" autoFocus onPointerDown={() => session.finishRecording()} onClick={() => session.finishRecording()}>
+            <Ring part={s.recorded / LONGEST} size={34}>
               <rect x="11.5" y="11.5" width="11" height="11" rx="2.5" />
-            </svg>
+            </Ring>
             Stop
           </button>
           <button type="button" className="plain" onClick={() => session.cancel()}>

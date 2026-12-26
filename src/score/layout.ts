@@ -16,6 +16,8 @@ export interface Layout {
   step: number;
   /** Extra room between bars. */
   gutter: number;
+  /** Even more room after every second bar, when the score is shown two bars at a time. */
+  fold?: number;
   rows: Row[];
   /** Radius of a full-strength kick. Everything else is sized from it. */
   dot: number;
@@ -39,14 +41,17 @@ export interface LayoutOptions {
   top?: number;
   /** Largest dot allowed, for small screens and the clip. */
   maxDot?: number;
+  /** Makes two bars fill the width and puts the rest behind them, this much further apart. */
+  fold?: number;
 }
 
 export function layoutScore(o: LayoutOptions): Layout {
   const left = o.left ?? 0;
   const inner = o.width - left - (o.right ?? 0);
-  const steps = o.bars * STEPS_PER_BAR;
+  const across = o.fold ? 2 : o.bars;
+  const steps = across * STEPS_PER_BAR;
   const gutter = Math.min(20, (inner / steps) * 0.55);
-  const step = (inner - gutter * (o.bars - 1)) / steps;
+  const step = (inner - gutter * (across - 1)) / steps;
 
   const total = o.rows.reduce((s, r) => s + (WEIGHT[r] ?? 1.8), 0);
   let top = o.top ?? 0;
@@ -66,6 +71,7 @@ export function layoutScore(o: LayoutOptions): Layout {
     bars: o.bars,
     step,
     gutter,
+    fold: o.fold,
     rows,
     dot,
     melody: pitchScale(o.melody, heightOf("melody") - dot * 2.4, 12),
@@ -88,7 +94,7 @@ export function rowOf(L: Layout, id: RowId): Row | undefined {
 /** Where a moment sits: dots and the round starts of lines are centred on it. */
 export function stepX(L: Layout, step: number): number {
   const bar = Math.min(L.bars - 1, Math.max(0, Math.floor(step / STEPS_PER_BAR + 1e-6)));
-  return L.left + (step + 0.5) * L.step + bar * L.gutter;
+  return L.left + (step + 0.5) * L.step + bar * L.gutter + (L.fold ?? 0) * Math.floor(bar / 2);
 }
 
 /** Where the line of a note that lasts until `step` stops, a little short of the next one. */

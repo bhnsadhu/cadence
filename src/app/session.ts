@@ -18,7 +18,7 @@ import type { Analysis, Heard, StyleId } from "../engine/types";
 import { decode } from "../audio/bank";
 import { wake } from "../audio/context";
 import { Player } from "../audio/player";
-import { oneNote, type Play } from "../audio/plan";
+import { fillFor, oneNote, type Play } from "../audio/plan";
 import { listenForSound, MicError, type Listening, type MicProblem, type Take } from "../audio/recorder";
 import type { Layout } from "../score/layout";
 import { drawScore, middlePitch, ON_STAGE, rawIn, RawScene, scoreIn, spanOf } from "../score/scenes";
@@ -52,6 +52,8 @@ export interface State {
   adding: Adding | null;
   /** A sound that was just added and still needs its name. */
   naming: SoundId | null;
+  /** The sheet to share the beat is open. */
+  sharing: boolean;
   /** The colour of the page, or null for the black stage. */
   field: StyleId | null;
   canUndo: boolean;
@@ -104,6 +106,7 @@ export class Session {
     problem: null,
     adding: null,
     naming: null,
+    sharing: false,
     field: null,
     canUndo: false,
     canRedo: false,
@@ -419,7 +422,7 @@ export class Session {
     if (found.voice) has.add("voice");
     const names: Beat["names"] = {};
     for (const [id, bright] of Object.entries(found.taps)) names[id as SoundId] = guessTap(bright!, Object.values(names));
-    if (found.voice) names.voice = "hum";
+    if (analysis.melody.length > 0) names.voice = "hum";
     return { beat: newBeat(analysis, [...has], suggestStyle(analysis), names), has };
   }
 
@@ -646,6 +649,18 @@ export class Session {
     this.stage?.touch();
   }
 
+  // ---- sharing ----
+
+  share() {
+    if (!this.state.beat || !this.open) return;
+    this.pause();
+    this.set({ sharing: true });
+  }
+
+  closeShare() {
+    this.set({ sharing: false });
+  }
+
   // ---- saving ----
 
   /** Saves this version in a moment, unless a newer one comes first. */
@@ -709,20 +724,6 @@ export class Session {
   source(): Open | null {
     return this.open;
   }
-}
-
-/** Eight taps that come faster and faster, right before the drop. */
-function fillFor(beat: Beat, has: ReadonlySet<SoundId>): Play[] {
-  const own = (["snare", "kick", "hat"] as const).find((s) => has.has(s));
-  return [-16, -12, -8, -6, -4, -3, -2, -1.5, -1, -0.5].map((step, i) => ({
-    step,
-    row: "snare",
-    mine: own !== undefined,
-    asset: own ? { make: "tap", sound: own, as: "plain" } : { make: "kit", style: beat.style, drum: "snare" },
-    gain: 0.25 + 0.06 * i,
-    rate: 1 + 0.012 * i,
-    seconds: 0,
-  }));
 }
 
 function mono(b: AudioBuffer): Float32Array {

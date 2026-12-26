@@ -135,6 +135,20 @@ export function oneNote(beat: Beat, mine: Mine, voice: "melody" | "bass", midi: 
   return { step: 0, row: voice, mine: own, asset, gain: 0.9 * db(mixOf(beat, voice).level), rate: 1, seconds };
 }
 
+/** Eight taps that come faster and faster, right before the drop. */
+export function fillFor(beat: Beat, mine: Mine): Play[] {
+  const own = (["snare", "kick", "hat"] as const).find((s) => mine.has(s));
+  return [-16, -12, -8, -6, -4, -3, -2, -1.5, -1, -0.5].map((step, i) => ({
+    step,
+    row: "snare",
+    mine: own !== undefined,
+    asset: own ? { make: "tap", sound: own, as: "plain" } : { make: "kit", style: beat.style, drum: "snare" },
+    gain: 0.25 + 0.06 * i,
+    rate: 1 + 0.012 * i,
+    seconds: 0,
+  }));
+}
+
 const isOwnRow = (kind: string) => kind.startsWith("extra");
 
 /** A name for a sound, the same for the same sound. */

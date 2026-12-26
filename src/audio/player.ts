@@ -78,7 +78,7 @@ export class Player {
     this.swing = song.swing;
     this.total = lengthOf(song);
     this.stepSeconds = 60 / song.bpm / 4;
-    mixer.setTempo(this.stepSeconds);
+    mixer.setTempo(this.stepSeconds, this.total);
     if (!this.playing) return;
 
     // The same place in the music, even when a style counts twice as many steps.
@@ -95,7 +95,7 @@ export class Player {
     const now = this.ctx.currentTime;
     if (this.playing) this.anchor = { time: now, step: this.played(now) };
     this.stepSeconds = 60 / bpm / 4;
-    this.mixer?.setTempo(this.stepSeconds);
+    this.mixer?.setTempo(this.stepSeconds, this.total);
   }
 
   /** Starts from the top. `at` is a time on the audio clock, for starting exactly on a beat. */

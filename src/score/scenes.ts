@@ -11,19 +11,21 @@ export const ON_FIELD: Look = { yours: YOURS, added: ADDED, grid: ADDED, gridAlp
 export const ON_STAGE: Look = { yours: YOURS, added: ADDED, grid: YOURS, gridAlpha: 0.35 };
 
 /** Lays the score of a beat out in a box. Narrow screens get a wide score to scroll through. */
-export function scoreIn(box: Box, song: Song, o: { labels: number; edge: number; leastStep?: number; maxDot?: number }): Layout {
+export function scoreIn(box: Box, song: Song, o: { labels: number; edge: number; leastStep?: number; maxDot?: number; onlyUsed?: boolean; fold?: number }): Layout {
+  const used = (row: RowId) => row === "melody" ? song.melody.length : row === "bass" ? song.bass.length : row === "chords" || song.drums.some((d) => d.kind === row || (row === "hat" && d.kind === "openhat"));
   const wide = o.leastStep ? lengthOf(song) * o.leastStep + o.labels + o.edge : 0;
   return layoutScore({
     width: Math.max(box.x + box.width, wide),
     height: box.height,
     top: box.y,
     bars: song.bars,
-    rows: rowsOf(song),
+    rows: o.onlyUsed ? rowsOf(song).filter(used) : rowsOf(song),
     melody: song.melody,
     bass: song.bass,
     left: box.x + o.labels,
     right: o.edge,
     maxDot: o.maxDot,
+    fold: o.fold,
   });
 }
 

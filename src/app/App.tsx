@@ -4,6 +4,7 @@ import { Stage } from "../score/stage";
 import { Icon, Mark } from "./bits";
 import { Editor } from "./Editor";
 import { session } from "./session";
+import { Share } from "./Share";
 import { Listening, Start } from "./Start";
 import "./app.css";
 
@@ -68,12 +69,16 @@ export default function App() {
             <button type="button" aria-label="Redo" disabled={!s.canRedo} onClick={() => session.redo()}>
               <Icon name="redo" />
             </button>
+            <button type="button" className="give" onClick={() => session.share()}>
+              Share
+            </button>
           </div>
         )}
       </header>
       {s.screen === "start" && <Start s={s} />}
       {(s.screen === "listening" || s.screen === "snap") && <Listening s={s} />}
       {s.screen === "beat" && s.beat && <Editor s={s} />}
+      {s.sharing && s.beat && <Share s={s} />}
     </>
   );
 }

@@ -38,12 +38,37 @@ const ICONS = {
   close: <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />,
   plus: <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />,
   minus: <path d="M5 12h14" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />,
+  down: <path d="M12 4v11M6.5 10 12 15.5 17.5 10M5 20h14" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />,
+  send: <path d="M12 15V4M6.5 9 12 3.5 17.5 9M5 13v5.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V13" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />,
+  check: <path d="m5 12.5 4.8 4.8L19.5 7.5" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />,
 };
 
 export function Icon({ name, size = 24 }: { name: keyof typeof ICONS; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
       {ICONS[name]}
+    </svg>
+  );
+}
+
+/** A circle that fills up. */
+export function Ring({ part, size = 26, children }: { part: number; size?: number; children?: ReactNode }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 34 34" aria-hidden="true">
+      <circle cx="17" cy="17" r="14.5" fill="none" stroke="currentColor" strokeWidth="4" opacity="0.25" />
+      <circle
+        cx="17"
+        cy="17"
+        r="14.5"
+        fill="none"
+        stroke="var(--ring, currentColor)"
+        strokeWidth="4"
+        strokeLinecap="round"
+        pathLength="1"
+        strokeDasharray={`${Math.min(1, part)} 1`}
+        transform="rotate(-90 17 17)"
+      />
+      {children}
     </svg>
   );
 }

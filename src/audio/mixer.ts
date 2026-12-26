@@ -97,6 +97,12 @@ export const DESKS: Record<StyleId, Desk> = {
   },
 };
 
+/** What makes a tape wobble: how often each wheel turns, in Hz, and how far it moves the sound, in seconds. */
+const WHEELS = [
+  [0.55, 0.0009],
+  [5.3, 0.00004],
+] as const;
+
 const db = (v: number) => 10 ** (v / 20);
 
 const CURVE = Float32Array.from({ length: 4097 }, (_, i) => Math.tanh((i / 2048 - 1) * 4) * 0.985);
@@ -132,7 +138,7 @@ export class Mixer {
     this.open.connect(top);
     if (desk.wobble) {
       const tape = new DelayNode(ctx, { delayTime: 0.008, maxDelayTime: 0.05 });
-      for (const [rate, depth] of [[0.55, 0.0009], [5.3, 0.00004]]) {
+      for (const [rate, depth] of WHEELS) {
         const wheel = new OscillatorNode(ctx, { frequency: rate });
         wheel.connect(gain(depth)).connect(tape.delayTime);
         wheel.start();
@@ -190,9 +196,16 @@ export class Mixer {
     this.ducked.gain.setTargetAtTime(1, time + 0.045, back / 2.5);
   }
 
-  /** The echo answers a dotted eighth later, whatever the tempo. */
-  setTempo(stepSeconds: number) {
+  /**
+   * The echo answers a dotted eighth later, whatever the tempo. The tape wobbles a whole number of times
+   * per round, so the end of a loop meets its start.
+   */
+  setTempo(stepSeconds: number, steps: number) {
     this.echo.delayTime.setTargetAtTime(Math.min(1.4, stepSeconds * 3), this.ctx.currentTime, 0.05);
+    const round = stepSeconds * steps;
+    this.moving.forEach((wheel, i) => {
+      wheel.frequency.value = Math.max(1, Math.round(WHEELS[i][0] * round)) / round;
+    });
   }
 
   /** Record noise, for as long as the beat plays. */
