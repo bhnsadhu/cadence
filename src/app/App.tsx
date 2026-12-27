@@ -61,6 +61,11 @@ export default function App() {
           <Mark />
           cadence
         </button>
+        {s.screen === "start" && !s.gift && (
+          <a href="https://github.com/bhnsadhu/cadence" rel="noopener">
+            GitHub
+          </a>
+        )}
         {s.screen === "beat" && (
           <div className="tools">
             <button type="button" aria-label="Undo" disabled={!s.canUndo} onClick={() => session.undo()}>
