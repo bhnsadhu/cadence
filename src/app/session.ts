@@ -653,6 +653,12 @@ export class Session {
       scroll = this.gliding.scroll + (scroll - this.gliding.scroll) * k;
     } else this.gliding = null;
     g.save();
+    if (L.far && L.fold) {
+      // A line that began two bars ago comes in from the left. It stops short of the names of the rows.
+      g.beginPath();
+      g.rect(L.left - L.dot, 0, innerWidth, innerHeight);
+      g.clip();
+    }
     g.translate(-scroll, 0);
     drawScore(g, L, beat, { now: position, revealed: since < 1.2 && !still() ? since : undefined, hasOwn: has.size > 0 });
     this.overlay?.(g, L);

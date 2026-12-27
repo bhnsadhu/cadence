@@ -166,8 +166,10 @@ a {
   white-space: nowrap;
   transition: scale 0.15s cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
-.give:hover {
-  scale: 1.04;
+@media (hover: hover) {
+  .give:hover {
+    scale: 1.04;
+  }
 }
 .give:active {
   scale: 0.96;
@@ -231,8 +233,10 @@ a {
   letter-spacing: -0.02em;
   transition: scale 0.15s cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
-.main:hover {
-  scale: 1.03;
+@media (hover: hover) {
+  .main:hover {
+    scale: 1.03;
+  }
 }
 .main:active {
   scale: 0.97;
@@ -263,11 +267,13 @@ a {
   letter-spacing: -0.015em;
   white-space: nowrap;
 }
-.plain:hover,
-.line:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-  text-decoration-thickness: 2px;
+@media (hover: hover) {
+  .plain:hover,
+  .line:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+    text-decoration-thickness: 2px;
+  }
 }
 .plain:disabled {
   opacity: 0.6;
@@ -375,7 +381,11 @@ a {
   text-underline-offset: 0.13em;
   transition: text-decoration-color 0.15s;
 }
-.made button:hover,
+@media (hover: hover) {
+  .made button:hover {
+    text-decoration-color: currentColor;
+  }
+}
 .made button:focus-visible {
   text-decoration-color: currentColor;
 }
@@ -407,10 +417,12 @@ a {
 .labels .yours {
   color: #fff;
 }
-.labels button:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-  text-decoration-thickness: 2px;
+@media (hover: hover) {
+  .labels button:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+    text-decoration-thickness: 2px;
+  }
 }
 .off {
   opacity: 0.6;
@@ -475,8 +487,10 @@ a {
   color: #000;
   transition: scale 0.15s cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
-.play:hover {
-  scale: 1.05;
+@media (hover: hover) {
+  .play:hover {
+    scale: 1.05;
+  }
 }
 .play:active {
   scale: 0.95;
@@ -502,8 +516,10 @@ a {
   font-weight: 600;
   white-space: nowrap;
 }
-.choices button:hover {
-  background: #0000001f;
+@media (hover: hover) {
+  .choices button:hover {
+    background: #0000001f;
+  }
 }
 .choices button[aria-checked="true"] {
   background: #000;
@@ -574,11 +590,13 @@ a {
     scale: 0.94;
   }
 }
-.panel .choices button:hover,
-.ideas button:hover,
-.chords button:hover,
-.notes button:hover {
-  background: #ffffff30;
+@media (hover: hover) {
+  .panel .choices button:hover,
+  .ideas button:hover,
+  .chords button:hover,
+  .notes button:hover {
+    background: #ffffff30;
+  }
 }
 .panel .choices button {
   flex: 1;
@@ -679,8 +697,10 @@ a {
   place-items: center;
   background: #ffffff1f;
 }
-.tempo button:hover {
-  background: #ffffff30;
+@media (hover: hover) {
+  .tempo button:hover {
+    background: #ffffff30;
+  }
 }
 
 input[type="range"] {
@@ -814,8 +834,10 @@ input[type="range"]::-moz-range-thumb {
   place-items: center;
   border-radius: 50%;
 }
-.shut:hover {
-  background: #0000001a;
+@media (hover: hover) {
+  .shut:hover {
+    background: #0000001a;
+  }
 }
 
 .toast {
@@ -844,8 +866,10 @@ input[type="range"]::-moz-range-thumb {
   place-items: center;
   border-radius: 50%;
 }
-.toast button:hover {
-  background: #ffffff30;
+@media (hover: hover) {
+  .toast button:hover {
+    background: #ffffff30;
+  }
 }
 
 /* Tablets and small windows */
