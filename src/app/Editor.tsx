@@ -31,6 +31,12 @@ type Open =
   | { what: "chord"; index: number; at: Spot }
   | { what: "tempo" | "key"; at: Spot };
 
+/**
+ * White names have to be big to be read, and need rows at least this many pixels apart. A phone on
+ * its side with a lot of sounds has less, so there the names are small and all of them black.
+ */
+const BIG_NAMES = 18;
+
 export function Editor({ s }: { s: State }) {
   const beat = s.beat!;
   const song = songOf(beat);
@@ -89,12 +95,13 @@ export function Editor({ s }: { s: State }) {
   const close = () => setOpen(null);
   const hasOwn = s.has.size > 0;
   const full = isFull(beat);
+  const apart = Math.min(...L.rows.slice(1).map((r, i) => r.mid - L.rows[i].mid));
 
   return (
     <main className="beat">
       <Title beat={beat} onWord={(sound, el) => setOpen({ what: "word", sound, at: under(el) })} />
 
-      <div className="labels">
+      <div className={apart < BIG_NAMES ? "labels small" : "labels"} style={{ fontSize: Math.min(15, apart) }}>
         {L.rows.map((r) => {
           const { text, mine } = labelOf(beat, r.id, s.has);
           return (

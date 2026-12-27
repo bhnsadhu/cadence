@@ -410,12 +410,19 @@ a {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* No smaller or lighter than this: white on a bright field is hard to read when it is. */
   font-size: 19px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.015em;
 }
 .labels .yours {
   color: #fff;
+}
+.labels.small button {
+  font-size: inherit;
+}
+.labels.small .yours {
+  color: #000;
 }
 @media (hover: hover) {
   .labels button:hover {
@@ -956,7 +963,7 @@ input[type="range"]::-moz-range-thumb {
 @media (max-width: 759px) {
   :root {
     --edge: 20px;
-    --labels: 62px;
+    --labels: 74px;
     --from: calc(168px + env(safe-area-inset-top));
     --to: calc(194px + env(safe-area-inset-bottom));
   }
@@ -1044,7 +1051,6 @@ input[type="range"]::-moz-range-thumb {
   }
   .labels button {
     max-width: calc(var(--labels) - 6px);
-    font-size: 15px;
   }
   .dock {
     bottom: calc(12px + env(safe-area-inset-bottom));
@@ -1192,14 +1198,15 @@ input[type="range"]::-moz-range-thumb {
     top: 12px;
     max-height: 44px;
     overflow: hidden;
+    --least: 19px;
     font-size: 21px;
+    font-weight: 700;
     line-height: 44px;
     letter-spacing: -0.02em;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .labels button {
-    font-size: 15px;
     padding: 3px 0;
   }
   .dock {

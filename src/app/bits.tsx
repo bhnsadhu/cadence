@@ -43,9 +43,15 @@ export function useFit(text: string) {
   useLayoutEffect(() => {
     const el = ref.current!;
     el.style.fontSize = "";
+    el.style.fontWeight = "";
     const style = getComputedStyle(el);
     const room = parseFloat(style.maxHeight) + 1;
-    for (let px = parseFloat(style.fontSize); (el.scrollHeight > room || el.scrollWidth > el.clientWidth + 1) && px > 15; px -= 1) el.style.fontSize = `${px}px`;
+    const least = parseFloat(style.getPropertyValue("--least")) || 15;
+    for (let px = parseFloat(style.fontSize); (el.scrollHeight > room || el.scrollWidth > el.clientWidth + 1) && px > least; px -= 1) {
+      el.style.fontSize = `${px}px`;
+      // Small words need more weight, or white ones get lost on a bright colour.
+      if (px < 24) el.style.fontWeight = "700";
+    }
   }, [text, size]);
   return ref;
 }
