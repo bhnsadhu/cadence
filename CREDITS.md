@@ -1,6 +1,6 @@
 # Credits
 
-What in Cadence was made by other people. Everything else, the Trap and House drums included, is made by the code in this repo.
+What in Cadence was made by other people, and the licence each part keeps. Everything else, the Trap and House drums included, is made by the code in this repo and is [MIT licensed](LICENSE).
 
 | What | Made by | Licence |
 | --- | --- | --- |

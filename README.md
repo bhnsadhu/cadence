@@ -175,4 +175,4 @@ Next:
 
 ---
 
-[Product](PRODUCT.md) · [Credits and licenses of sounds and type](CREDITS.md)
+[Product](PRODUCT.md) · [Credits and licenses of sounds and type](CREDITS.md) · [MIT license](LICENSE)

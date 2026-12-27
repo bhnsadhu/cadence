@@ -2,6 +2,7 @@
   "name": "cadence",
   "version": "1.0.0",
   "description": "Hum, tap or beatbox and get a beat.",
+  "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
