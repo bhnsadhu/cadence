@@ -69,3 +69,5 @@ No users, testimonials or usage numbers yet. Do not invent any.
 ## Accessibility & Inclusion
 
 Everything works with the keyboard alone. With reduced motion nothing flies, flashes or plays by itself. The example gives the full experience without a microphone.
+
+White on a style's colour only has a contrast of 3.1 to 3.5, so white words are at least 19 px and bold (or 24 px and up). Anything smaller is black, which is above 5. `src/score/palette.test.ts` checks both numbers for every style.

@@ -1198,7 +1198,6 @@ input[type="range"]::-moz-range-thumb {
     top: 12px;
     max-height: 44px;
     overflow: hidden;
-    --least: 19px;
     font-size: 21px;
     font-weight: 700;
     line-height: 44px;

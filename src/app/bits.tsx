@@ -30,6 +30,9 @@ export function Music({ children }: { children: string }) {
   );
 }
 
+/** White words on a bright field are hard to read when they are smaller than this. */
+const LEAST = 19;
+
 /** Sets a headline as big as its style says, or as big as fits in its max-height. */
 export function useFit(text: string) {
   const ref = useRef<HTMLHeadingElement>(null);
@@ -46,8 +49,9 @@ export function useFit(text: string) {
     el.style.fontWeight = "";
     const style = getComputedStyle(el);
     const room = parseFloat(style.maxHeight) + 1;
-    const least = parseFloat(style.getPropertyValue("--least")) || 15;
-    for (let px = parseFloat(style.fontSize); (el.scrollHeight > room || el.scrollWidth > el.clientWidth + 1) && px > least; px -= 1) {
+    const over = () => el.scrollHeight > room || el.scrollWidth > el.clientWidth + 1;
+    for (let px = parseFloat(style.fontSize); px > LEAST && over(); ) {
+      px = Math.max(px - 1, LEAST);
       el.style.fontSize = `${px}px`;
       // Small words need more weight, or white ones get lost on a bright colour.
       if (px < 24) el.style.fontWeight = "700";
