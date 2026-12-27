@@ -137,26 +137,29 @@ function peaksOf(values: ArrayLike<number>, reach: number): number[] {
 }
 
 interface Voice {
-  /** The most each band usually carries while a note is held. */
+  /** The most each band usually carries, from the voice or from the room. */
   usual: number[];
   /** Typical energy of a held note. */
   total: number;
 }
 
+/** The noise of a fan flickers. In eight seconds it gets this many times louder than it usually is. */
+const FLICKER = 12;
+
 function voiceProfile(energy: Float64Array, frames: number, rate: number, notes: HeardNote[]): Voice {
   const held: number[][] = Array.from({ length: BANDS }, () => []);
+  const pauses: number[][] = Array.from({ length: BANDS }, () => []);
   const totals: number[] = [];
-  for (const n of notes) {
-    for (let f = Math.max(0, Math.round(n.start * rate)); f < Math.min(frames, n.end * rate); f++) {
-      let e = 0;
-      for (let b = 0; b < BANDS; b++) {
-        held[b].push(energy[f * BANDS + b]);
-        e += energy[f * BANDS + b];
-      }
-      totals.push(e);
-    }
+  const singing = new Uint8Array(frames);
+  for (const n of notes) singing.fill(1, Math.max(0, Math.round(n.start * rate)), Math.min(frames, Math.ceil(n.end * rate)));
+  for (let f = 0; f < frames; f++) {
+    const bands = energy.subarray(f * BANDS, (f + 1) * BANDS);
+    bands.forEach((e, b) => (singing[f] ? held : pauses)[b].push(e));
+    if (singing[f]) totals.push(sum(bands));
   }
-  return { usual: held.map((h) => percentile(h, 90)), total: Math.max(1e-12, median(totals)) };
+  // Pauses show what the room sounds like by itself.
+  const room = pauses.map((p) => (p.length > 0.3 * rate ? median(p) * FLICKER : 0));
+  return { usual: held.map((h, b) => Math.max(percentile(h, 90), room[b])), total: Math.max(1e-12, median(totals)) };
 }
 
 function weigh(spike: Float64Array, voice: number, click: number): Clues {
@@ -176,8 +179,8 @@ function weigh(spike: Float64Array, voice: number, click: number): Clues {
 }
 
 /**
- * Above zero means more likely a tap than a syllable. The weights are a logistic fit on 37 people
- * humming, with real and modelled taps mixed in at three loudness levels. On hums left out of
+ * Above zero means more likely a tap than a syllable. The weights are a logistic fit on 37 recordings
+ * of people humming, with real and modelled taps mixed in at three loudness levels. On hums left out of
  * the fit, 96 to 100% of finger snaps, claps and taps on desks and mugs as loud as the voice
  * score above 1.3, and no hum has three syllables that do.
  */
@@ -249,6 +252,34 @@ function clickiness(
     .filter((i) => missed[i] > usual * CLEAR)
     .map((i) => i * step);
   return { at, moments };
+}
+
+/**
+ * Whether each hit could be the end of the one before it. Some people's snare goes "pf-t", with
+ * a softer second part about a tenth of a second later. Two quick taps look the same, so only the
+ * tempo can tell: a tap lands on the grid.
+ */
+export function maybeTails(hits: HeardHit[]): boolean[] {
+  const LATEST = 0.13;
+  let first = hits[0];
+  return hits.map((h, i) => {
+    const tail = i > 0 && h.time - hits[i - 1].time < LATEST && h.energy < first.energy;
+    if (!tail) first = h;
+    return tail;
+  });
+}
+
+/** Joins each tail to the hit it belongs to. */
+export function joinTails(hits: HeardHit[], tails: boolean[]): HeardHit[] {
+  const out: HeardHit[] = [];
+  hits.forEach((h, i) => {
+    const last = out.at(-1);
+    if (last && tails[i]) {
+      last.end = Math.max(last.end, h.end);
+      last.ring = last.end - last.time;
+    } else out.push({ ...h });
+  });
+  return out;
 }
 
 /** A mouth snare goes "pf-ka" and a dropped pen bounces. Nobody plays two hits that close. */

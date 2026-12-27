@@ -1,6 +1,6 @@
 import { median, percentile, rms } from "./dsp";
 import { findGrid, type Grid } from "./grid";
-import { findHits, MIN_SINGING, nameHits, type HeardHit } from "./hits";
+import { findHits, joinTails, maybeTails, MIN_SINGING, nameHits, type HeardHit } from "./hits";
 import { findNotes, type HeardNote } from "./notes";
 import { trackPitch } from "./pitch";
 import { detectKey, snapToKey } from "./theory";
@@ -25,19 +25,26 @@ export function analyze(input: Float32Array, sampleRate: number, opts: AnalyzeOp
 
   const line = trackPitch(x, sampleRate, noiseGate(x));
   let sung = findNotes(line);
-  const hits = findHits(x, sampleRate, sung);
-  sung = sung.filter((n) => !isDrumTone(n, hits));
-  if (hits.length > 0 && sung.reduce((s, n) => s + n.end - n.start, 0) < MIN_SINGING) sung = [];
-  if (hits.length + sung.length === 0) return empty;
+  const found = findHits(x, sampleRate, sung);
+  sung = sung.filter((n) => !isDrumTone(n, found));
+  if (found.length > 0 && sung.reduce((s, n) => s + n.end - n.start, 0) < MIN_SINGING) sung = [];
+  if (found.length + sung.length === 0) return empty;
 
-  const loudest = Math.max(1e-12, ...hits.map((h) => h.energy));
+  const loudest = Math.max(1e-12, ...found.map((h) => h.energy));
+  const maybe = maybeTails(found);
   const grid = findGrid(
     [
-      ...hits.map((h) => ({ time: h.time, slack: TAP_SLACK, accent: Math.sqrt(h.energy / loudest) })),
+      ...found.map((h, i) => ({
+        time: h.time,
+        slack: TAP_SLACK,
+        accent: Math.sqrt(h.energy / loudest),
+        maybeTail: maybe[i],
+      })),
       ...sung.map((n) => ({ time: n.start, slack: HUM_SLACK, accent: 0.5 })),
     ],
     fallbackBpm,
   );
+  const hits = joinTails(found, grid.tails);
   const stepSeconds = 60 / grid.bpm / 4;
   const kinds = placeBarLine(grid, hits);
   const hitSteps = hits.map((h) => stepAt(h.time, grid, TAP_SLACK));

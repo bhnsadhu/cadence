@@ -7,18 +7,24 @@ export interface GridEvent {
   slack: number;
   /** 0 to 1. Strong events are more likely to be on the beat, faint ones between beats. */
   accent: number;
+  /** It comes so soon after another one that it could be the end of the same sound. */
+  maybeTail?: boolean;
 }
 
 export interface Grid {
   bpm: number;
   /** The moment of step 0, in seconds from the start of the recording. */
   origin: number;
+  /** For each event, whether it's only the end of the sound before it. */
+  tails: boolean[];
 }
 
 /** How often an event lands on each 16th of a beat: beat, "e", "and", "a". */
 const habit = (accent: number) => [0.75 * (0.4 + 1.2 * accent), 0.12, 0.42 * (1.6 - 1.2 * accent), 0.12];
 /** People nearly always come in on a beat. Worth this much, as a log likelihood. */
 const STARTS_ON_BEAT = 1.6;
+/** A possible tail that lands off the grid is worth this much. On the grid it's a hit like any other. */
+const TAIL = 0.3;
 const SLOWEST = 62;
 const FASTEST = 176;
 
@@ -29,11 +35,12 @@ const FASTEST = 176;
  */
 export function findGrid(events: GridEvent[], fallbackBpm: number): Grid {
   const first = Math.min(...events.map((e) => e.time));
-  if (events.length < 3) return { bpm: fallbackBpm, origin: first };
+  if (events.length < 3) return { bpm: fallbackBpm, origin: first, tails: events.map(() => false) };
 
   const known = events.map((e) => {
     const h = habit(e.accent);
-    return { time: e.time, slack: e.slack, habit: h, total: h.reduce((a, b) => a + b, 0) };
+    const least = e.maybeTail ? TAIL : -Infinity;
+    return { time: e.time, slack: e.slack, habit: h, total: h.reduce((a, b) => a + b, 0), least };
   });
   let best = { score: -Infinity, bpm: fallbackBpm, phase: first };
   const PHASES = 32;
@@ -49,6 +56,7 @@ export function findGrid(events: GridEvent[], fallbackBpm: number): Grid {
     }
   }
   const { bpm, origin } = refine(events, best.bpm, best.phase);
+  const tails = known.map((e) => explain(e, 60 / bpm, origin) < e.least);
 
   // Step 0 is the first beat with something on it. Anything just before it is a pickup.
   const sixteenth = 60 / bpm / 4;
@@ -58,7 +66,7 @@ export function findGrid(events: GridEvent[], fallbackBpm: number): Grid {
   // A long lead-in before the first beat is not a pickup, it is the start.
   const earliest = Math.min(...steps);
   const zero = start - earliest > 4 ? Math.floor(earliest / 4) * 4 : start;
-  return { bpm, origin: origin + zero * sixteenth };
+  return { bpm, origin: origin + zero * sixteenth, tails };
 }
 
 interface KnownEvent {
@@ -66,27 +74,32 @@ interface KnownEvent {
   slack: number;
   habit: number[];
   total: number;
+  /** What the event is worth when the grid can't explain it. */
+  least: number;
 }
 
 function fit(events: KnownEvent[], beat: number, phase: number): number {
-  const sixteenth = beat / 4;
   let total = 0;
-  for (const e of events) {
-    const at = (e.time - phase) / sixteenth;
-    const near = Math.round(at);
-    let density = 0;
-    for (let s = near - 1; s <= near + 1; s++) {
-      const off = ((at - s) * sixteenth) / e.slack;
-      density += e.habit[((s % 4) + 4) % 4] * Math.exp(-0.5 * off * off);
-    }
-    // Per second of music, with a floor so one stray event can't veto a tempo.
-    total += Math.log((density / e.slack + 0.6) / (e.total / beat));
-  }
+  for (const e of events) total += Math.max(e.least, explain(e, beat, phase));
   return total;
 }
 
+/** How much likelier the grid makes one event than chance does, as a logarithm. */
+function explain(e: KnownEvent, beat: number, phase: number): number {
+  const sixteenth = beat / 4;
+  const at = (e.time - phase) / sixteenth;
+  const near = Math.round(at);
+  let density = 0;
+  for (let s = near - 1; s <= near + 1; s++) {
+    const off = ((at - s) * sixteenth) / e.slack;
+    density += e.habit[((s % 4) + 4) % 4] * Math.exp(-0.5 * off * off);
+  }
+  // Per second of music, with a floor so one stray event can't veto a tempo.
+  return Math.log((density / e.slack + 0.6) / (e.total / beat));
+}
+
 /** Least-squares fit of the events to the grid, to take out the last bit of tempo error. */
-function refine(events: GridEvent[], bpm: number, origin: number): Grid {
+function refine(events: GridEvent[], bpm: number, origin: number): { bpm: number; origin: number } {
   let b = bpm;
   let o = origin;
   for (let i = 0; i < 4; i++) {

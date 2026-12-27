@@ -174,6 +174,23 @@ describe("analyze: how people really hum", () => {
     expect(a.melody.length).toBeLessThanOrEqual(9);
   });
 
+  it("hears no drums in the rumble of a fan behind a hum", () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const x = buffer(6.2);
+      voice(x, 0.3, TUNE);
+      const r = mulberry32(seed);
+      const slow = 1 - Math.exp((-2 * Math.PI * 110) / SR);
+      let once = 0;
+      let twice = 0;
+      for (let i = 0; i < x.length; i++) {
+        once += slow * (r() - 0.5 - once);
+        twice += slow * (once - twice);
+        x[i] += twice * 4;
+      }
+      expect(analyze(x, SR).heard?.hits).toHaveLength(0);
+    }
+  });
+
   it("reads the same tune from someone singing between the piano keys", () => {
     for (const detune of [-0.45, -0.3, 0.3, 0.45]) {
       const x = buffer(6.2);
@@ -217,6 +234,28 @@ describe("analyze: how people really hum", () => {
       addDrum(x, 0.335 + i * 0.5, "hat", 0.4);
     }
     expect(analyze(x, SR).heard?.hits).toHaveLength(8);
+  });
+
+  it("counts a snare that goes pf-t once, and still reads the tempo", () => {
+    const x = buffer(7.6);
+    const beat = 60 / 70;
+    for (let i = 0; i < 8; i++) {
+      addDrum(x, 0.3 + i * beat, i % 2 ? "snare" : "kick");
+      if (i % 2) addDrum(x, 0.3 + i * beat + 0.1, "snare", 0.3);
+    }
+    const a = analyze(x, SR);
+    expect(a.heard?.hits).toHaveLength(8);
+    expect(Math.abs(a.bpm - 70)).toBeLessThanOrEqual(1);
+  });
+
+  it("keeps two quick taps apart", () => {
+    const x = buffer(5);
+    const s16 = 60 / 120 / 4;
+    const steps = [0, 4, 5, 8, 12, 13, 16, 20, 21, 24, 28, 29];
+    for (const step of steps) addDrum(x, 0.3 + step * s16, step % 8 === 4 ? "snare" : "kick", step % 4 ? 0.4 : 0.8);
+    const a = analyze(x, SR);
+    expect(a.bpm).toBe(120);
+    expect(a.drums.filter((d) => d.step < 32).map((d) => d.step)).toEqual(steps);
   });
 });
 
